@@ -1,0 +1,5 @@
+{
+  "ok-mit@1.0.0": { "licenses": "MIT" },
+  "ok-dual@1.0.0": { "licenses": "(BSD-3-Clause OR GPL-2.0)" },
+  "bad-gpl@1.0.0": { "licenses": "GPL-3.0-only" }
+}

@@ -1,0 +1,302 @@
+openapi: 3.1.0
+info:
+  title: bitbreak daemon control API
+  version: '1'
+  description: |
+    Local control API of a running bitbreak daemon. It listens on 127.0.0.1 only. Every request
+    needs `Authorization: Bearer <token>`, where the token is in `<dataDir>/control.token` and the
+    port is in `<dataDir>/control.json`. Errors are `{ "error": "<message>" }` with a 4xx status.
+
+    Most routes take an optional `group` query parameter naming a working group by id. Without
+    it they act on the root group.
+servers:
+  - url: http://127.0.0.1:4011/v1
+security:
+  - token: []
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+  parameters:
+    group:
+      name: group
+      in: query
+      required: false
+      schema: { type: string }
+      description: Working group id. Defaults to the root group.
+    taskId:
+      name: task_id
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    Error:
+      type: object
+      properties: { error: { type: string } }
+    TaskDef:
+      type: object
+      required: [task_id, payload]
+      properties:
+        task_id: { type: string }
+        worker_type: { type: string, default: generic }
+        payload: {}
+        instructions: { type: string }
+        delivery: { type: object }
+        max_attempts: { type: integer, minimum: 1 }
+        needs: { type: array, items: { type: string } }
+    PlanDef:
+      type: object
+      required: [plan_id, waves]
+      properties:
+        plan_id: { type: string }
+        waves:
+          type: array
+          items:
+            oneOf:
+              - type: array
+                items: { $ref: '#/components/schemas/TaskDef' }
+              - type: object
+                properties: { tasks: { type: array, items: { $ref: '#/components/schemas/TaskDef' } } }
+    TaskSummary:
+      type: object
+      properties:
+        task_id: { type: string }
+        status: { type: string, enum: [unknown, queued, claimed, failed, completed, acknowledged, rejected] }
+        worker_type: { type: string }
+        requester_id: { type: [string, 'null'] }
+        plan_id: { type: [string, 'null'] }
+        wave: { type: [integer, 'null'] }
+        needs: { type: array, items: { type: string } }
+        attempts: { type: integer }
+        max_attempts: { type: [integer, 'null'] }
+        worker_id: { type: [string, 'null'] }
+        result_cid: { type: [string, 'null'] }
+        delivery: { type: [object, 'null'] }
+        error: { type: [string, 'null'] }
+        receipt: { type: [object, 'null'] }
+        payload: { description: Present on claimable and claimed tasks. }
+        instructions: { type: string, description: Present on claimable and claimed tasks. }
+    Result:
+      type: object
+      description: Either `text` (text content types) or `base64` is present.
+      properties:
+        task_id: { type: string }
+        result_cid: { type: string }
+        contentType: { type: string }
+        bytes: { type: integer }
+        text: { type: string }
+        base64: { type: string }
+        model: { type: [string, 'null'] }
+        finish_reason: { type: [string, 'null'] }
+        meta: { type: [object, 'null'] }
+paths:
+  /health:
+    get:
+      summary: Check the API and token.
+      responses: { '200': { description: OK } }
+  /identity:
+    get:
+      summary: This node's peer id, write identity, addresses and access.
+      responses: { '200': { description: OK } }
+  /tasks:
+    get:
+      summary: List tasks.
+      parameters: [{ $ref: '#/components/parameters/group' }]
+      responses: { '200': { description: '{ tasks: TaskSummary[] }' } }
+    post:
+      summary: Post a task.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task]
+              properties: { task: { $ref: '#/components/schemas/TaskDef' }, group: { type: string } }
+      responses: { '200': { description: '{ task_id, requester_id }' } }
+  /tasks/{task_id}:
+    get:
+      summary: One task's status and audit summary.
+      parameters: [{ $ref: '#/components/parameters/taskId' }, { $ref: '#/components/parameters/group' }]
+      responses:
+        '200':
+          { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TaskSummary' } } } }
+        '404': { description: No such task }
+  /tasks/{task_id}/wait:
+    get:
+      summary: Wait for a task to change state or settle.
+      description: Returns when the status differs from `from_status`, or the task is acknowledged or rejected, or after `timeout_seconds` (at most 120).
+      parameters:
+        - { $ref: '#/components/parameters/taskId' }
+        - { $ref: '#/components/parameters/group' }
+        - { name: timeout_seconds, in: query, schema: { type: integer, default: 30, maximum: 120 } }
+        - { name: from_status, in: query, schema: { type: string } }
+      responses: { '200': { description: TaskSummary } }
+  /tasks/{task_id}/result:
+    get:
+      summary: Fetch a task's result.
+      parameters:
+        - { $ref: '#/components/parameters/taskId' }
+        - { $ref: '#/components/parameters/group' }
+        - {
+            name: accepted,
+            in: query,
+            schema: { type: string, enum: ['false'] },
+            description: '`false` also returns delivered, unaccepted results.',
+          }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Result' } } } }
+        '409': { description: Not accepted yet, or the artifact cannot be fetched }
+  /tasks/{task_id}/receipt:
+    post:
+      summary: Accept or reject a delivered result by hand.
+      parameters: [{ $ref: '#/components/parameters/taskId' }, { $ref: '#/components/parameters/group' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accept]
+              properties:
+                { accept: { type: boolean }, reason: { type: string }, retry: { type: boolean, default: true } }
+      responses: { '200': { description: TaskSummary } }
+  /plans:
+    get:
+      summary: List plans with per-wave progress.
+      parameters: [{ $ref: '#/components/parameters/group' }]
+      responses: { '200': { description: '{ plans: [...] }' } }
+    post:
+      summary: Post a plan.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties: { plan: { $ref: '#/components/schemas/PlanDef' }, group: { type: string } }
+      responses: { '200': { description: '{ plan_id, waves: string[][] }' } }
+  /plans/{plan_id}:
+    get:
+      summary: One plan's progress.
+      parameters:
+        - { name: plan_id, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/group' }
+      responses: { '200': { description: OK }, '404': { description: No such plan } }
+  /grants:
+    post:
+      summary: Grant write access (admins only).
+      parameters: [{ $ref: '#/components/parameters/group' }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string } } } }
+      responses: { '200': { description: '{ granted }' } }
+  /items:
+    post:
+      summary: Handle an inbox-style item (task, plan, grant, open_group, close_group, accept, or { group, ... }).
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [item], properties: { item: {} } } } }
+      responses: { '200': { description: '{ result: string }' } }
+  /groups:
+    get:
+      summary: Working groups open on this node.
+      responses: { '200': { description: '{ groups: [...] }' } }
+  /sessions:
+    post:
+      summary: Open a session for an external worker.
+      description: |
+        Claims made with a session are renewed while the session pings at least every `ttl_ms`,
+        up to the claim's `max_hold_ms`. After that, renewal stops and the task becomes
+        reclaimable when its lease expires.
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { label: { type: string } } } } }
+      responses: { '200': { description: '{ session_id, ttl_ms }' } }
+  /sessions/{session_id}/ping:
+    post:
+      summary: Keep a session alive.
+      parameters: [{ name: session_id, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: OK }, '409': { description: Unknown or expired session } }
+  /sessions/{session_id}:
+    delete:
+      summary: Close a session. Its claims stop being renewed.
+      parameters: [{ name: session_id, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+  /claimable:
+    get:
+      summary: Queued tasks an external worker advertising `types` may claim now (trust rules applied).
+      parameters:
+        - {
+            name: types,
+            in: query,
+            required: true,
+            schema: { type: string },
+            description: Comma-separated worker types.,
+          }
+        - { $ref: '#/components/parameters/group' }
+      responses: { '200': { description: '{ tasks: TaskSummary[] }' } }
+  /claims:
+    post:
+      summary: Claim a task for a session.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id, task_id, types]
+              properties:
+                session_id: { type: string }
+                task_id: { type: string }
+                types: { type: array, items: { type: string } }
+                group: { type: string }
+      responses:
+        '200': { description: '{ task, inputs: { [task_id]: Result }, lease_expires, max_hold_ms }' }
+        '409': { description: Not claimable, or unknown session }
+  /claims/{task_id}/submit:
+    post:
+      summary: Deliver a result for a claimed task.
+      parameters: [{ $ref: '#/components/parameters/taskId' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id]
+              description: Exactly one of output, output_base64 or output_file.
+              properties:
+                session_id: { type: string }
+                group: { type: string }
+                output: { type: string }
+                output_base64: { type: string }
+                output_file: { type: string, description: Path to a file on the daemon's machine. }
+                contentType: { type: string }
+                meta: { type: object }
+      responses:
+        { '200': { description: '{ ok, result_cid }' }, '409': { description: No claim held, or delivery failed } }
+  /claims/{task_id}/fail:
+    post:
+      summary: Report that a claimed task failed. Counts as an attempt.
+      parameters: [{ $ref: '#/components/parameters/taskId' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              {
+                type: object,
+                required: [session_id],
+                properties: { session_id: { type: string }, group: { type: string }, error: { type: string } },
+              }
+      responses: { '200': { description: OK } }
+  /claims/{task_id}/release:
+    post:
+      summary: Give a claim back without using an attempt.
+      parameters: [{ $ref: '#/components/parameters/taskId' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              {
+                type: object,
+                required: [session_id],
+                properties: { session_id: { type: string }, group: { type: string } },
+              }
+      responses: { '200': { description: OK } }

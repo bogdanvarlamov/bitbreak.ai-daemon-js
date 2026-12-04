@@ -1,0 +1,59 @@
+name: Release
+
+# On main: open or update the "Version packages" pull request from pending changesets. When that
+# pull request is merged, stage the new versions on npm with provenance (scripts/stage-publish.mjs).
+# A maintainer approves them with 2FA on npmjs.com (Staged Packages tab) before they go live.
+# After approving, run this workflow again (Run workflow, dry_run off) to create the git tags.
+# Needs the NPM_TOKEN secret: a granular token with stage-only write access to @bitbreak.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and pack without publishing
+        type: boolean
+        default: true
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run licenses
+
+      - name: Dry run
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        run: |
+          npm pack --dry-run
+          npx changeset status
+          node scripts/stage-publish.mjs --dry-run
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Version pull request or stage
+        if: github.event_name == 'push' || !inputs.dry_run
+        uses: changesets/action@v1
+        with:
+          publish: node scripts/stage-publish.mjs
+          title: Version packages
+          commit: 'chore: version packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: 'true'

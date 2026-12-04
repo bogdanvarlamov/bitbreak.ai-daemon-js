@@ -1,0 +1,65 @@
+{
+  "name": "@bitbreak/daemon",
+  "version": "0.0.0",
+  "description": "bitbreak.ai node daemon, local control API and the bitbreak CLI",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bogdanvarlamov/bitbreak.ai-daemon-js.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "bitbreak": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "openapi.yaml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "lint": "eslint . && prettier --check . && npm run typecheck",
+    "format": "prettier --write .",
+    "test": "npm run build && node scripts/run-tests.mjs",
+    "licenses": "node scripts/check-licenses.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@bitbreak/sdk": "^0.1.0"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.1.0",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "classic-level@3.0.0": true
+  }
+}
