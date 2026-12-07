@@ -46,14 +46,14 @@ export default () => ({
     }
   });
 
-  test('BITBREAK_* variables map onto options, and POC_* names still work', () => {
+  test('BITBREAK_* variables map onto options', () => {
     const c = configFromEnv({
-      POC_GROUP: 'team',
-      POC_PRIVATE: '1',
-      POC_ADMINS: 'a,b',
+      BITBREAK_GROUP: 'team',
+      BITBREAK_NETWORK: 'private',
+      BITBREAK_ADMINS: 'a,b',
       BITBREAK_LEASE_MS: '1234',
-      POC_INBOX_DIR: './in',
-      POC_DB_PORT: '5001',
+      BITBREAK_INBOX_DIR: './in',
+      BITBREAK_TCP_PORT: '5001',
     });
     assert.equal(c.node.group, 'team');
     assert.equal(c.node.network!.mode, 'private');
@@ -61,8 +61,8 @@ export default () => ({
     assert.deepEqual(c.node.writeAccess!.admins, ['a', 'b']);
     assert.equal(c.node.leaseMs, 1234);
     assert.equal(c.inboxDir, './in');
-    const both = configFromEnv({ POC_GROUP: 'old', BITBREAK_GROUP: 'new' });
-    assert.equal(both.node.group, 'new', 'BITBREAK_* wins over POC_*');
+    const old = configFromEnv({ POC_GROUP: 'team', POC_PRIVATE: '1', POC_DB_PORT: '5001' });
+    assert.deepEqual(old.node, {}, 'POC_* names are not read');
     const merged = mergeConfig({ node: { dataDir: 'x', group: 'file' } }, configFromEnv({ BITBREAK_GROUP: 'env' }));
     assert.equal(merged.node.group, 'env');
     assert.equal(merged.node.dataDir, 'x');

@@ -14,7 +14,7 @@ import { startDaemon } from './daemon.js';
 const HELP = `bitbreak <command> [options]
 
 Commands
-  daemon            Run a node. --config <file> loads a config module; BITBREAK_* (or POC_*) env vars override it.
+  daemon            Run a node. --config <file> loads a config module; BITBREAK_* env vars override it.
   post <file|->     Post a task (JSON file, or - for stdin).
   plan <file|->     Post a plan.
   status [task_id]  Show all tasks and plans, or one task (as JSON). --json prints the full list as JSON.
@@ -104,7 +104,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(HELP);
     return 0;
   }
-  const dataDir = values['data-dir'] || process.env.BITBREAK_DATA_DIR || process.env.POC_DATA_DIR;
+  const dataDir = values['data-dir'] || process.env.BITBREAK_DATA_DIR;
   const group = values.group;
 
   if (cmd === 'gen-swarm-key') {

@@ -46,52 +46,46 @@ const int = (v: string | undefined) => {
   return n;
 };
 
-/**
- * Map environment variables onto daemon config. Each BITBREAK_* variable also accepts the PoC's
- * POC_* name, so an existing PoC .env keeps working. The table in the package README lists them.
- */
+/** Map BITBREAK_* environment variables onto daemon config. The table in the package README lists them. */
 export type EnvConfig = Omit<Partial<DaemonConfig>, 'node'> & { node: Partial<NodeOptions> };
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): EnvConfig {
-  const get = (name: string, poc?: string) =>
-    env[`BITBREAK_${name}`] ?? (poc !== undefined ? env[`POC_${poc || name}`] : undefined);
+  const get = (name: string) => env[`BITBREAK_${name}`];
   const node: Partial<NodeOptions> = {};
   const set = <K extends keyof NodeOptions>(k: K, v: NodeOptions[K] | undefined) => {
     if (v !== undefined && v !== '') node[k] = v;
   };
-  set('group', get('GROUP', ''));
-  set('dataDir', get('DATA_DIR', ''));
-  set('dbAddress', get('DB_ADDRESS', ''));
-  set('requesterId', get('REQUESTER_ID', ''));
-  set('leaseMs', int(get('LEASE_MS', '')));
-  set('heartbeatMs', int(get('HEARTBEAT_MS', '')));
-  set('scanMs', int(get('SCAN_MS', '')));
-  set('maxAttempts', int(get('MAX_ATTEMPTS', '')));
-  set('inlineMaxBytes', int(get('INLINE_MAX_BYTES', '')));
+  set('group', get('GROUP'));
+  set('dataDir', get('DATA_DIR'));
+  set('dbAddress', get('DB_ADDRESS'));
+  set('requesterId', get('REQUESTER_ID'));
+  set('leaseMs', int(get('LEASE_MS')));
+  set('heartbeatMs', int(get('HEARTBEAT_MS')));
+  set('scanMs', int(get('SCAN_MS')));
+  set('maxAttempts', int(get('MAX_ATTEMPTS')));
+  set('inlineMaxBytes', int(get('INLINE_MAX_BYTES')));
   set('maxOutputBytes', int(get('MAX_OUTPUT_BYTES')));
-  set('outputDir', get('OUTPUT_DIR', ''));
-  set('syncWaitMs', int(get('SYNC_WAIT_MS', '')));
-  if (get('VERBOSE', '') === '1') node.verbose = true;
+  set('outputDir', get('OUTPUT_DIR'));
+  set('syncWaitMs', int(get('SYNC_WAIT_MS')));
+  if (get('VERBOSE') === '1') node.verbose = true;
 
   const network: NonNullable<NodeOptions['network']> = {};
-  const priv = get('PRIVATE', '');
-  if (priv !== undefined) network.mode = priv === '1' ? 'private' : 'public';
   if (get('NETWORK')) network.mode = get('NETWORK') as 'public' | 'private';
-  if (get('SWARM_KEY', '')) network.swarmKey = get('SWARM_KEY', '');
-  if (get('BOOTSTRAP', '')) network.bootstrap = list(get('BOOTSTRAP', ''));
-  if (get('MDNS', '') !== undefined) network.mdns = get('MDNS', '') !== '0';
-  const tcp = int(get('TCP_PORT') ?? env.POC_DB_PORT);
+  if (get('SWARM_KEY')) network.swarmKey = get('SWARM_KEY');
+  if (get('BOOTSTRAP')) network.bootstrap = list(get('BOOTSTRAP'));
+  if (get('MDNS') !== undefined) network.mdns = get('MDNS') !== '0';
+  const tcp = int(get('TCP_PORT'));
   if (tcp !== undefined) network.tcpPort = tcp;
-  const ws = int(get('WS_PORT', ''));
+  const ws = int(get('WS_PORT'));
   if (ws !== undefined) network.wsPort = ws;
-  const rdv = int(get('RENDEZVOUS_MS', ''));
+  const rdv = int(get('RENDEZVOUS_MS'));
   if (rdv !== undefined) network.rendezvousMs = rdv;
   if (Object.keys(network).length) node.network = network;
 
-  const pw = get('ENCRYPTION_PASSWORD', '');
+  const pw = get('ENCRYPTION_PASSWORD');
   if (pw) node.encryption = { password: pw };
-  const wa = get('WRITE_ACCESS', '');
-  const admins = get('ADMINS', '');
+  const wa = get('WRITE_ACCESS');
+  const admins = get('ADMINS');
   if (wa || admins)
     node.writeAccess = {
       ...(wa ? { mode: wa.trim().toLowerCase() as 'admin' | 'open' } : {}),
@@ -99,19 +93,19 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): EnvConfig {
     };
   const trust = get('TRUST_REQUESTERS');
   if (trust) node.trust = { requesters: trust === 'any' || trust === 'admins' ? trust : list(trust) };
-  const channel = get('CHANNEL', '');
+  const channel = get('CHANNEL');
   if (channel) {
     node.channel = {
       name: channel,
-      writeAccess: (get('CHANNEL_WRITE', '') as any) || undefined,
-      admins: list(get('CHANNEL_ADMINS', '')),
-      autoApply: get('AUTO_APPLY', '') !== '0',
+      writeAccess: (get('CHANNEL_WRITE') as any) || undefined,
+      admins: list(get('CHANNEL_ADMINS')),
+      autoApply: get('AUTO_APPLY') !== '0',
     };
   }
 
   const out: EnvConfig = { node };
-  if (get('INBOX_DIR', '')) out.inboxDir = get('INBOX_DIR', '');
-  if (get('JOIN_DIR', '')) out.joinDir = get('JOIN_DIR', '');
+  if (get('INBOX_DIR')) out.inboxDir = get('INBOX_DIR');
+  if (get('JOIN_DIR')) out.joinDir = get('JOIN_DIR');
   const port = int(get('CONTROL_PORT'));
   if (port !== undefined) out.control = { port };
   const hold = int(get('MAX_HOLD_MS'));
