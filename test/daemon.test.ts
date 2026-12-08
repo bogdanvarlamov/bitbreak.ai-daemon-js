@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { mock } from '@bitbreak/sdk';
 import {
   DaemonClient,
+  DaemonError,
   configFromEnv,
   loadConfigFile,
   mergeConfig,
@@ -69,6 +70,30 @@ export default () => ({
   });
 });
 
+test('autoReceipt false leaves delivered results for manual control-API receipt', T, async () => {
+  const dir = await tmpDir('manual-receipt');
+  const d = await startDaemon({
+    node: fastOptions(dir, { group: 'manual-receipt', autoReceipt: false }, 'manual-receipt'),
+    control: { port: 0 },
+    workers: [{ types: ['generic'], handler: mock({ output: 'manual result' }) }],
+  });
+  const c = new DaemonClient({ dataDir: dir });
+  try {
+    await c.postTask({ task_id: 'm1', payload: {} });
+    await until(async () => (await c.task('m1')).status === 'completed', 30000, 'm1 delivered');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal((await c.task('m1')).status, 'completed', 'no automatic requester receipt');
+    const accepted = await c.receive('m1', { accept: true });
+    assert.equal(accepted.status, 'acknowledged');
+
+    await c.postTask({ task_id: 'm2', payload: {} });
+    await until(async () => (await c.task('m2')).status === 'completed', 30000, 'm2 delivered');
+    const rejected = await c.receive('m2', { accept: false, reason: 'not usable', retry: false });
+    assert.equal(rejected.status, 'rejected');
+  } finally {
+    await d.stop();
+  }
+});
 describe('control API', { concurrency: false }, () => {
   let d: RunningDaemon;
   let client: DaemonClient;
@@ -184,6 +209,265 @@ describe('control API', { concurrency: false }, () => {
     await assert.rejects(client.claim('bogus', 'x4', ['agent']), /unknown or expired session/);
     await assert.rejects(client.submit(session_id, 'x4', { output: 'x' }), /no claim on task/);
     await client.closeSession(session_id);
+  });
+});
+
+describe('open plans', { concurrency: false }, () => {
+  const group = 'open-api';
+  let d: RunningDaemon;
+  let client: DaemonClient;
+
+  before(async () => {
+    const dir = await tmpDir('open-api');
+    d = await startDaemon({
+      node: fastOptions(dir, { group }, 'open-api'),
+      control: { port: 0 },
+      workers: [{ types: ['generic'], handler: mock({ output: 'open api result' }) }],
+    });
+    client = new DaemonClient({ dataDir: dir });
+  });
+  after(async () => {
+    await d?.stop();
+  });
+
+  /** Assert the daemon surfaced the node's rejection reason as a 409 DaemonError. */
+  const rejection = async (p: Promise<unknown>, pattern: RegExp) => {
+    await assert.rejects(p, (e: any) => {
+      assert.ok(e instanceof DaemonError, `expected a DaemonError, got ${e?.constructor?.name}: ${e?.message}`);
+      assert.equal(e.status, 409);
+      assert.match(e.message, pattern);
+      return true;
+    });
+  };
+
+  test('open:true passes through POST /v1/plans and GET responses include lifecycle and dynamic progress', async () => {
+    await client.postPlan({
+      plan_id: 'open-pass',
+      open: true,
+      waves: [[{ task_id: 'open-pass-1', worker_type: 'nobody', payload: {} }]],
+    });
+    const detail = await client.plan('open-pass');
+    assert.equal(detail.open, true);
+    assert.equal(detail.closed, false);
+    assert.equal(detail.completed, false);
+    assert.deepEqual(detail.dynamic, {
+      ids: [],
+      queued: true,
+      acknowledged: 0,
+      total: 0,
+      done: false,
+      stuck: [],
+    });
+
+    const listed = (await client.plans()).plans.find((p: any) => p.plan_id === 'open-pass');
+    assert.ok(listed, 'the open plan is listed');
+    assert.equal(listed.open, true);
+    assert.equal(listed.closed, false);
+    assert.deepEqual(listed.dynamic, detail.dynamic);
+
+    // Static plans keep their legacy lifecycle: open false and implicitly closed.
+    await client.postPlan({
+      plan_id: 'static-pass',
+      waves: [[{ task_id: 'static-pass-1', worker_type: 'nobody', payload: {} }]],
+    });
+    const staticDetail = await client.plan('static-pass');
+    assert.equal(staticDetail.open, false);
+    assert.equal(staticDetail.closed, true);
+    assert.deepEqual(staticDetail.dynamic, {
+      ids: [],
+      queued: true,
+      acknowledged: 0,
+      total: 0,
+      done: true,
+      stuck: [],
+    });
+  });
+
+  test('POST /v1/plans/:id/tasks adds a dynamic task and progress appears in GET list and detail', async () => {
+    await client.postPlan({
+      plan_id: 'add-p',
+      open: true,
+      waves: [[{ task_id: 'add-p-1', payload: {} }]],
+    });
+    await client.wait('add-p-1', { timeoutSeconds: 20 });
+
+    const added = await client.request('POST', 'plans/add-p/tasks', {
+      task: { task_id: 'add-p-d', payload: { source: 'add-p-1' }, needs: ['add-p-1'] },
+    });
+    assert.deepEqual(added, { plan_id: 'add-p', task_id: 'add-p-d' });
+
+    const task = await client.task('add-p-d');
+    assert.equal(task.plan_id, 'add-p');
+    assert.equal(task.wave, 0);
+    assert.deepEqual(task.needs, ['add-p-1']);
+
+    await client.wait('add-p-d', { timeoutSeconds: 20 });
+    const detail = await client.plan('add-p');
+    assert.equal(detail.completed, false, 'an unclosed open plan cannot complete');
+    assert.deepEqual(detail.dynamic, {
+      ids: ['add-p-d'],
+      queued: true,
+      acknowledged: 1,
+      total: 1,
+      done: false,
+      stuck: [],
+    });
+    const listed = (await client.plans()).plans.find((p: any) => p.plan_id === 'add-p');
+    assert.equal(listed.open, true);
+    assert.equal(listed.closed, false);
+    assert.deepEqual(listed.dynamic, detail.dynamic);
+  });
+
+  test('POST /v1/plans/:id/close returns closed and GET reports closure and completion', async () => {
+    await client.postPlan({
+      plan_id: 'close-p',
+      open: true,
+      waves: [[{ task_id: 'close-p-1', payload: {} }]],
+    });
+    await client.wait('close-p-1', { timeoutSeconds: 20 });
+    await client.addPlanTask('close-p', {
+      task_id: 'close-p-d',
+      payload: {},
+      needs: ['close-p-1'],
+    });
+    await client.wait('close-p-d', { timeoutSeconds: 20 });
+
+    const closed = await client.request('POST', 'plans/close-p/close', {});
+    assert.deepEqual(closed, { plan_id: 'close-p', closed: true });
+
+    await until(async () => (await client.plan('close-p')).completed, 10000, 'closed plan completes');
+    const detail = await client.plan('close-p');
+    assert.equal(detail.open, true);
+    assert.equal(detail.closed, true);
+    assert.deepEqual(detail.dynamic, {
+      ids: ['close-p-d'],
+      queued: true,
+      acknowledged: 1,
+      total: 1,
+      done: true,
+      stuck: [],
+    });
+    const listed = (await client.plans()).plans.find((p: any) => p.plan_id === 'close-p');
+    assert.equal(listed.closed, true);
+    assert.deepEqual(listed.dynamic, detail.dynamic);
+  });
+
+  test('DaemonClient.addPlanTask and closePlan pass the optional working group', async () => {
+    await client.postPlan(
+      {
+        plan_id: 'wg-p',
+        open: true,
+        waves: [[{ task_id: 'wg-1', worker_type: 'nobody', payload: {} }]],
+      },
+      group,
+    );
+    await until(() => d.node.task('wg-1'), 10000, 'static wave task released');
+
+    const added = await client.addPlanTask(
+      'wg-p',
+      { task_id: 'wg-d', worker_type: 'nobody', payload: {}, needs: ['wg-1'] },
+      { group },
+    );
+    assert.deepEqual(added, { plan_id: 'wg-p', task_id: 'wg-d' });
+
+    const closed = await client.closePlan('wg-p', group);
+    assert.deepEqual(closed, { plan_id: 'wg-p', closed: true });
+
+    const detail = await client.plan('wg-p', group);
+    assert.equal(detail.closed, true);
+    assert.deepEqual(detail.dynamic.ids, ['wg-d']);
+    assert.equal(detail.dynamic.total, 1);
+  });
+
+  test('invalid lifecycle errors preserve node rejection reasons', async () => {
+    await rejection(
+      client.addPlanTask('missing-plan', { task_id: 'x', payload: {} }),
+      /plan "missing-plan" does not exist in group "open-api"/,
+    );
+    await rejection(client.closePlan('missing-plan'), /plan "missing-plan" does not exist/);
+
+    await client.postPlan({
+      plan_id: 'life-static',
+      waves: [[{ task_id: 'life-static-1', worker_type: 'nobody', payload: {} }]],
+    });
+    await rejection(
+      client.addPlanTask('life-static', { task_id: 'life-static-d', payload: {} }),
+      /plan "life-static" is static; dynamic tasks require an open plan/,
+    );
+    await rejection(client.closePlan('life-static'), /plan "life-static" is static and cannot be closed/);
+
+    await client.postPlan({
+      plan_id: 'life-closed',
+      open: true,
+      waves: [[{ task_id: 'life-closed-1', worker_type: 'nobody', payload: {} }]],
+    });
+    assert.deepEqual(await client.closePlan('life-closed'), { plan_id: 'life-closed', closed: true });
+    await rejection(
+      client.addPlanTask('life-closed', { task_id: 'life-closed-d', payload: {} }),
+      /plan "life-closed" is closed/,
+    );
+    await rejection(client.closePlan('life-closed'), /plan "life-closed" is already closed/);
+
+    await client.postPlan({
+      plan_id: 'life-done',
+      open: true,
+      waves: [[{ task_id: 'life-done-1', payload: {} }]],
+    });
+    await client.wait('life-done-1', { timeoutSeconds: 20 });
+    await client.closePlan('life-done');
+    await until(async () => (await client.plan('life-done')).completed, 10000, 'plan completes');
+    await rejection(
+      client.addPlanTask('life-done', { task_id: 'life-done-d', payload: {} }),
+      /plan "life-done" is completed/,
+    );
+    await rejection(client.closePlan('life-done'), /plan "life-done" is already closed/);
+  });
+
+  test('invalid dependency errors preserve node rejection reasons and append nothing', async () => {
+    await client.postPlan({
+      plan_id: 'dep-p',
+      open: true,
+      waves: [[{ task_id: 'dep-s', worker_type: 'nobody', payload: {} }]],
+    });
+    await client.postPlan({
+      plan_id: 'other-p',
+      waves: [[{ task_id: 'other-1', worker_type: 'nobody', payload: {} }]],
+    });
+    await until(() => d.node.task('dep-s') && d.node.task('other-1'), 10000, 'static wave tasks released');
+
+    await rejection(
+      client.addPlanTask('dep-p', { task_id: 'dep-self', payload: {}, needs: ['dep-self'] }),
+      /task "dep-self" lists its own id in needs/,
+    );
+    await rejection(
+      client.addPlanTask('dep-p', { task_id: 'dep-dup', payload: {}, needs: ['dep-s', 'dep-s'] }),
+      /task "dep-dup" lists "dep-s" more than once in needs/,
+    );
+    await rejection(
+      client.addPlanTask('dep-p', { task_id: 'dep-missing', payload: {}, needs: ['nope'] }),
+      /task "dep-missing" needs "nope", which does not exist in group "open-api"/,
+    );
+    await rejection(
+      client.addPlanTask('dep-p', { task_id: 'dep-cross', payload: {}, needs: ['other-1'] }),
+      /task "dep-cross" needs "other-1", which belongs to another plan/,
+    );
+
+    for (const id of ['dep-self', 'dep-dup', 'dep-missing', 'dep-cross']) {
+      assert.equal(d.node.task(id), undefined, `${id} must not be appended`);
+    }
+  });
+
+  test('openapi.yaml publishes the open-plan routes and response fields', () => {
+    const spec = fs.readFileSync(path.join(here, '../openapi.yaml'), 'utf8');
+    assert.match(spec, /\/plans\/\{plan_id\}\/tasks:/);
+    assert.match(spec, /\/plans\/\{plan_id\}\/close:/);
+    assert.match(spec, /DynamicProgress:/);
+    assert.match(spec, /PlanSummary:[\s\S]*?open: \{ type: boolean \}/);
+    assert.match(spec, /PlanSummary:[\s\S]*?closed: \{ type: boolean \}/);
+    assert.match(spec, /dynamic: \{ \$ref: '#\/components\/schemas\/DynamicProgress' \}/);
+    for (const field of ['ids', 'queued', 'acknowledged', 'total', 'done', 'stuck']) {
+      assert.match(spec, new RegExp(`DynamicProgress:[\\s\\S]*?\\b${field}:`));
+    }
   });
 });
 

@@ -95,6 +95,18 @@ export class DaemonClient {
   postPlan(plan: unknown, group?: string) {
     return this.request('POST', 'plans', { plan, group });
   }
+  addPlanTask(
+    planId: string,
+    task: unknown,
+    options: { group?: string } | string = {},
+  ): Promise<{ plan_id: string; task_id: string }> {
+    const group = typeof options === 'string' ? options : options.group;
+    return this.request('POST', `plans/${encodeURIComponent(planId)}/tasks`, { task, group });
+  }
+  closePlan(planId: string, options: { group?: string } | string = {}): Promise<{ plan_id: string; closed: true }> {
+    const group = typeof options === 'string' ? options : options.group;
+    return this.request('POST', `plans/${encodeURIComponent(planId)}/close`, { group });
+  }
   tasks(group?: string) {
     return this.request('GET', 'tasks', undefined, { group });
   }

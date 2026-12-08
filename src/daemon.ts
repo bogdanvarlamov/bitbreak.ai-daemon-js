@@ -290,7 +290,24 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     if (a === 'plans' && !b && method === 'GET') return { plans: node.plans(group) };
     if (a === 'plans' && !b && method === 'POST') {
       const { plan, group: g } = await body();
+      // Forward the complete definition so an open plan's lifecycle flag reaches the node.
       return node.postPlan(plan, { group: g || group });
+    }
+    if (a === 'plans' && b && c === 'tasks' && method === 'POST') {
+      const { task, group: g } = await body();
+      try {
+        return await node.addPlanTask(b, task, { group: g || group });
+      } catch (e: any) {
+        throw new HttpError(409, e?.message ?? String(e));
+      }
+    }
+    if (a === 'plans' && b && c === 'close' && method === 'POST') {
+      const { group: g } = await body();
+      try {
+        return await node.closePlan(b, { group: g || group });
+      } catch (e: any) {
+        throw new HttpError(409, e?.message ?? String(e));
+      }
     }
     if (a === 'plans' && b && method === 'GET') {
       const p = node.plans(group).find((x) => x.plan_id === b);

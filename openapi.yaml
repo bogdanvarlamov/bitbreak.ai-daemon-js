@@ -30,6 +30,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    planId:
+      name: plan_id
+      in: path
+      required: true
+      schema: { type: string }
   schemas:
     Error:
       type: object
@@ -50,6 +55,12 @@ components:
       required: [plan_id, waves]
       properties:
         plan_id: { type: string }
+        open:
+          type: boolean
+          default: false
+          description: >-
+            Open plans accept dynamic tasks through POST /v1/plans/{plan_id}/tasks until they are
+            closed with POST /v1/plans/{plan_id}/close. Omitted or false keeps a static plan.
         waves:
           type: array
           items:
@@ -58,6 +69,44 @@ components:
                 items: { $ref: '#/components/schemas/TaskDef' }
               - type: object
                 properties: { tasks: { type: array, items: { $ref: '#/components/schemas/TaskDef' } } }
+    WaveProgress:
+      type: object
+      properties:
+        wave: { type: integer }
+        ids: { type: array, items: { type: string } }
+        queued: { type: boolean }
+        acknowledged: { type: integer }
+        total: { type: integer }
+        done: { type: boolean }
+        stuck: { type: array, items: { type: string } }
+    DynamicProgress:
+      type: object
+      description: >-
+        Discovered wave-zero dynamic task ids unioned with the ids named by the plan's close event.
+        Expected ids remain listed even when their task events have not replicated yet.
+      properties:
+        ids: { type: array, items: { type: string } }
+        queued: { type: boolean, description: Every id has a replicated task definition. }
+        acknowledged: { type: integer }
+        total: { type: integer }
+        done:
+          type: boolean
+          description: Every dynamic task is acknowledged and the plan is closed.
+        stuck:
+          type: array
+          items: { type: string }
+          description: Dynamic tasks that are stuck themselves or have a stuck dependency.
+    PlanSummary:
+      type: object
+      properties:
+        plan_id: { type: string }
+        requester_id: { type: [string, 'null'] }
+        open: { type: boolean }
+        closed: { type: boolean }
+        completed: { type: boolean }
+        blocked: { type: boolean }
+        waves: { type: array, items: { $ref: '#/components/schemas/WaveProgress' } }
+        dynamic: { $ref: '#/components/schemas/DynamicProgress' }
     TaskSummary:
       type: object
       properties:
@@ -162,11 +211,22 @@ paths:
       responses: { '200': { description: TaskSummary } }
   /plans:
     get:
-      summary: List plans with per-wave progress.
+      summary: List plans with lifecycle, per-wave progress, and dynamic progress.
       parameters: [{ $ref: '#/components/parameters/group' }]
-      responses: { '200': { description: '{ plans: [...] }' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans: { type: array, items: { $ref: '#/components/schemas/PlanSummary' } }
     post:
       summary: Post a plan.
+      description: >-
+        Set the plan's `open` field to true to create an open plan. Static plans omit it or set it
+        to false.
       requestBody:
         content:
           application/json:
@@ -177,11 +237,84 @@ paths:
       responses: { '200': { description: '{ plan_id, waves: string[][] }' } }
   /plans/{plan_id}:
     get:
-      summary: One plan's progress.
+      summary: One plan's lifecycle and progress.
       parameters:
-        - { name: plan_id, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/planId' }
         - { $ref: '#/components/parameters/group' }
-      responses: { '200': { description: OK }, '404': { description: No such plan } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanSummary' }
+        '404': { description: No such plan }
+  /plans/{plan_id}/tasks:
+    post:
+      summary: Add a dynamic task to an open plan.
+      description: >-
+        The plan must be open, unclosed, uncompleted, and owned by this node. The task is queued at
+        wave 0. Its `needs` ids must be unique, must not include the task itself, and must name
+        existing tasks in the same plan.
+      parameters:
+        - { $ref: '#/components/parameters/planId' }
+        - { $ref: '#/components/parameters/group' }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task]
+              properties: { task: { $ref: '#/components/schemas/TaskDef' }, group: { type: string } }
+      responses:
+        '200':
+          description: '{ plan_id, task_id }'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plan_id, task_id]
+                properties:
+                  plan_id: { type: string }
+                  task_id: { type: string }
+        '400':
+          description: >-
+            The plan is unknown, static, closed, completed, or not owned by this node; the task id
+            already exists; or `needs` is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /plans/{plan_id}/close:
+    post:
+      summary: Close an open plan after all dynamic tasks have been added.
+      description: >-
+        Records every discovered dynamic task id as the completion barrier. The plan must be open,
+        unclosed, and owned by this node. The request body may be omitted.
+      parameters:
+        - { $ref: '#/components/parameters/planId' }
+        - { $ref: '#/components/parameters/group' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { group: { type: string } }
+      responses:
+        '200':
+          description: '{ plan_id, closed: true }'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plan_id, closed]
+                properties:
+                  plan_id: { type: string }
+                  closed: { type: boolean, const: true }
+        '400':
+          description: The plan is unknown, static, already closed, or not owned by this node.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /grants:
     post:
       summary: Grant write access (admins only).

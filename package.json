@@ -1,6 +1,6 @@
 {
   "name": "@bitbreak/daemon",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "bitbreak.ai node daemon, local control API and the bitbreak CLI",
   "license": "MIT",
   "type": "module",
