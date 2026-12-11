@@ -69,6 +69,8 @@ export function summarizeTask(t: TaskState) {
     attempts: t.claims.length,
     max_attempts: t.max_attempts ?? null,
     worker_id: t.worker_id ?? null,
+    claimed_by: t.claims?.length ? t.claims[t.claims.length - 1].worker_id : null,
+    confirm_by: t.delivery_spec?.confirm_by ?? null,
     result_cid: t.result_cid,
     delivery: t.delivery
       ? { method: t.delivery.method, content_type: t.delivery.content_type ?? null, bytes: t.delivery.bytes ?? null }
@@ -255,12 +257,40 @@ export async function startDaemon(config: DaemonConfig): Promise<RunningDaemon> 
     if (method === 'GET' && a === 'identity') return node.identity();
     if (method === 'GET' && a === 'health') return { ok: true, version: API_VERSION };
     // tasks
-    if (a === 'tasks' && !b && method === 'GET') return { tasks: node.tasks(group).map(summarizeTask) };
+    if (a === 'tasks' && !b && method === 'GET') {
+      const withContent = q.get('content') === 'true';
+      return {
+        tasks: node
+          .tasks(group)
+          .map((t) => (withContent ? { ...summarizeTask(t), ...pickContent(t) } : summarizeTask(t))),
+      };
+    }
     if (a === 'tasks' && !b && method === 'POST') {
       const { task, group: g } = await body();
       return node.post(task, { group: g || group });
     }
-    if (a === 'tasks' && b && !c && method === 'GET') return summarizeTask(mustTask(b, group));
+    if (a === 'tasks' && b && !c && method === 'GET') {
+      const t = mustTask(b, group);
+      return { ...summarizeTask(t), ...pickContent(t) };
+    }
+    // content-addressed blocks
+    if (a === 'blocks' && !b && method === 'POST') {
+      const v = await body();
+      let bytes: Uint8Array;
+      if (typeof v?.text === 'string') bytes = new TextEncoder().encode(v.text);
+      else if (typeof v?.base64 === 'string') bytes = new Uint8Array(Buffer.from(v.base64, 'base64'));
+      else throw new HttpError(400, 'a block needs "text" or "base64"');
+      return { cid: await node.putBlock(bytes, { group: v.group || group }), bytes: bytes.length };
+    }
+    if (a === 'blocks' && b && !c && method === 'GET') {
+      const timeoutMs = Number(q.get('timeout_ms') || 15000);
+      try {
+        const bytes = await node.getBlock(b, { group, timeoutMs });
+        return { cid: b, bytes: bytes.length, base64: Buffer.from(bytes).toString('base64') };
+      } catch (e: any) {
+        throw new HttpError(409, e?.message ?? String(e));
+      }
+    }
     if (a === 'tasks' && b && c === 'wait' && method === 'GET') {
       const timeout = Math.min(MAX_WAIT_S, Math.max(0, Number(q.get('timeout_seconds') || 30))) * 1000;
       const from = q.get('from_status');

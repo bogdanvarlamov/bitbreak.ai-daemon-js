@@ -2,6 +2,7 @@
 // and a smoke test of every CLI command.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -186,6 +187,7 @@ describe('control API', { concurrency: false }, () => {
 
     const c = await client.claim(session_id, 'x1', ['agent']);
     assert.deepEqual(c.task.payload, { q: 'hi' });
+    assert.equal((await client.task('x1')).claimed_by, d.node.myId);
     await client.submit(session_id, 'x1', { output: 'agent text' });
     assert.equal((await client.wait('x1', { timeoutSeconds: 20 })).status, 'acknowledged');
 
@@ -209,6 +211,57 @@ describe('control API', { concurrency: false }, () => {
     await assert.rejects(client.claim('bogus', 'x4', ['agent']), /unknown or expired session/);
     await assert.rejects(client.submit(session_id, 'x4', { output: 'x' }), /no claim on task/);
     await client.closeSession(session_id);
+  });
+
+  test('blocks: text and binary round trip; an unknown CID is a 409', async () => {
+    const put = await client.putBlock('constitution text');
+    assert.equal(put.bytes, 17);
+    const got = await client.getBlock(put.cid);
+    assert.equal(got.cid, put.cid);
+    assert.equal(Buffer.from(got.base64, 'base64').toString('utf8'), 'constitution text');
+
+    const bin = new Uint8Array([0, 1, 2, 255, 254]);
+    const putBin = await client.putBlock(bin);
+    assert.equal(putBin.bytes, 5);
+    const gotBin = await client.getBlock(putBin.cid);
+    assert.deepEqual(new Uint8Array(Buffer.from(gotBin.base64, 'base64')), bin);
+
+    await assert.rejects(client.request('POST', 'blocks', {}), /"text" or "base64"/);
+    // A valid CIDv1 (raw, sha2-256) for bytes nobody stored: 'b' + base32 of 0x01 0x55 0x12 0x20 <digest>.
+    const cidBytes = Buffer.concat([
+      Buffer.from([0x01, 0x55, 0x12, 0x20]),
+      crypto.createHash('sha256').update('nobody stored this').digest(),
+    ]);
+    let bits = '';
+    for (const byte of cidBytes) bits += byte.toString(2).padStart(8, '0');
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+    let unknown = 'b';
+    for (let i = 0; i < bits.length; i += 5) unknown += alphabet[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+    await assert.rejects(
+      client.request('GET', `blocks/${unknown}`, undefined, { timeout_ms: 500 }),
+      (e: any) => e.status === 409,
+    );
+  });
+
+  test('task detail and content listing include payload, instructions and confirm_by', async () => {
+    await client.postTask({
+      task_id: 'cont1',
+      worker_type: 'nobody',
+      payload: { x: 1 },
+      instructions: 'hi',
+      delivery: { confirm_by: 'rev' },
+    });
+    const t = await client.task('cont1');
+    assert.deepEqual(t.payload, { x: 1 });
+    assert.equal(t.instructions, 'hi');
+    assert.equal(t.confirm_by, 'rev');
+    assert.equal(t.claimed_by, null);
+    const listed = (await client.tasks(undefined, { content: true })).tasks.find((x: any) => x.task_id === 'cont1');
+    assert.deepEqual(listed.payload, { x: 1 });
+    assert.equal(listed.instructions, 'hi');
+    const plain = (await client.tasks()).tasks.find((x: any) => x.task_id === 'cont1');
+    assert.equal(plain.payload, undefined);
+    assert.equal(plain.confirm_by, 'rev');
   });
 });
 
@@ -257,6 +310,7 @@ describe('open plans', { concurrency: false }, () => {
       total: 0,
       done: false,
       stuck: [],
+      replaced: [],
     });
 
     const listed = (await client.plans()).plans.find((p: any) => p.plan_id === 'open-pass');
@@ -280,6 +334,7 @@ describe('open plans', { concurrency: false }, () => {
       total: 0,
       done: true,
       stuck: [],
+      replaced: [],
     });
   });
 
@@ -311,6 +366,7 @@ describe('open plans', { concurrency: false }, () => {
       total: 1,
       done: false,
       stuck: [],
+      replaced: [],
     });
     const listed = (await client.plans()).plans.find((p: any) => p.plan_id === 'add-p');
     assert.equal(listed.open, true);
@@ -346,6 +402,7 @@ describe('open plans', { concurrency: false }, () => {
       total: 1,
       done: true,
       stuck: [],
+      replaced: [],
     });
     const listed = (await client.plans()).plans.find((p: any) => p.plan_id === 'close-p');
     assert.equal(listed.closed, true);
@@ -465,8 +522,13 @@ describe('open plans', { concurrency: false }, () => {
     assert.match(spec, /PlanSummary:[\s\S]*?open: \{ type: boolean \}/);
     assert.match(spec, /PlanSummary:[\s\S]*?closed: \{ type: boolean \}/);
     assert.match(spec, /dynamic: \{ \$ref: '#\/components\/schemas\/DynamicProgress' \}/);
-    for (const field of ['ids', 'queued', 'acknowledged', 'total', 'done', 'stuck']) {
+    for (const field of ['ids', 'queued', 'acknowledged', 'total', 'done', 'stuck', 'replaced']) {
       assert.match(spec, new RegExp(`DynamicProgress:[\\s\\S]*?\\b${field}:`));
+    }
+    assert.match(spec, /\n {2}\/blocks:\n {4}post:/);
+    assert.match(spec, /\n {2}\/blocks\/\{cid\}:\n {4}get:/);
+    for (const field of ['confirm_by', 'claimed_by']) {
+      assert.match(spec, new RegExp(`TaskSummary:[\\s\\S]*?\\b${field}:`));
     }
   });
 });

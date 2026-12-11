@@ -107,8 +107,9 @@ export class DaemonClient {
     const group = typeof options === 'string' ? options : options.group;
     return this.request('POST', `plans/${encodeURIComponent(planId)}/close`, { group });
   }
-  tasks(group?: string) {
-    return this.request('GET', 'tasks', undefined, { group });
+  /** Task summaries; `content: true` adds each task's payload and instructions. */
+  tasks(group?: string, opts: { content?: boolean } = {}) {
+    return this.request('GET', 'tasks', undefined, { group, content: opts.content ? 'true' : undefined });
   }
   task(id: string, group?: string) {
     return this.request('GET', `tasks/${encodeURIComponent(id)}`, undefined, { group });
@@ -137,6 +138,15 @@ export class DaemonClient {
   }
   grant(ids: string[], group?: string) {
     return this.request('POST', 'grants', { ids }, { group });
+  }
+  /** Store a string (as UTF-8) or bytes as a pinned block. Returns its CID and size. */
+  putBlock(data: string | Uint8Array, opts: { group?: string } = {}): Promise<{ cid: string; bytes: number }> {
+    const body = typeof data === 'string' ? { text: data } : { base64: Buffer.from(data).toString('base64') };
+    return this.request('POST', 'blocks', body, { group: opts.group });
+  }
+  /** Read a block by CID, locally or from peers. `base64` holds the bytes. */
+  getBlock(cid: string, opts: { group?: string } = {}): Promise<{ cid: string; bytes: number; base64: string }> {
+    return this.request('GET', `blocks/${encodeURIComponent(cid)}`, undefined, { group: opts.group });
   }
   handle(item: unknown) {
     return this.request('POST', 'items', { item });

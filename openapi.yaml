@@ -96,6 +96,10 @@ components:
           type: array
           items: { type: string }
           description: Dynamic tasks that are stuck themselves or have a stuck dependency.
+        replaced:
+          type: array
+          items: { type: string }
+          description: Dynamic tasks superseded by a replacement.
     PlanSummary:
       type: object
       properties:
@@ -120,12 +124,25 @@ components:
         attempts: { type: integer }
         max_attempts: { type: [integer, 'null'] }
         worker_id: { type: [string, 'null'] }
+        claimed_by: { type: [string, 'null'], description: Worker of the latest claim, if any. }
+        confirm_by:
+          type: [string, 'null']
+          description: Worker type that owns delegated receipt (`delivery.confirm_by`), if any.
         result_cid: { type: [string, 'null'] }
         delivery: { type: [object, 'null'] }
         error: { type: [string, 'null'] }
         receipt: { type: [object, 'null'] }
-        payload: { description: Present on claimable and claimed tasks. }
-        instructions: { type: string, description: Present on claimable and claimed tasks. }
+        payload:
+          description: Present on claimable and claimed tasks, task detail, and the task list with `content=true`.
+        instructions:
+          type: string
+          description: Present on claimable and claimed tasks, task detail, and the task list with `content=true`.
+    Block:
+      type: object
+      properties:
+        cid: { type: string, description: CIDv1 (raw codec). }
+        bytes: { type: integer }
+        base64: { type: string, description: The block's bytes. Only on GET. }
     Result:
       type: object
       description: Either `text` (text content types) or `base64` is present.
@@ -151,7 +168,14 @@ paths:
   /tasks:
     get:
       summary: List tasks.
-      parameters: [{ $ref: '#/components/parameters/group' }]
+      parameters:
+        - { $ref: '#/components/parameters/group' }
+        - {
+            name: content,
+            in: query,
+            schema: { type: string, enum: ['true'] },
+            description: "`true` adds each task's payload and instructions.",
+          }
       responses: { '200': { description: '{ tasks: TaskSummary[] }' } }
     post:
       summary: Post a task.
@@ -165,7 +189,7 @@ paths:
       responses: { '200': { description: '{ task_id, requester_id }' } }
   /tasks/{task_id}:
     get:
-      summary: One task's status and audit summary.
+      summary: One task's status and audit summary, with its payload and instructions.
       parameters: [{ $ref: '#/components/parameters/taskId' }, { $ref: '#/components/parameters/group' }]
       responses:
         '200':
@@ -196,6 +220,38 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Result' } } } }
         '409': { description: Not accepted yet, or the artifact cannot be fetched }
+  /blocks:
+    post:
+      summary: Store a content-addressed block (pinned; encrypted with the group password, if any).
+      parameters: [{ $ref: '#/components/parameters/group' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Either `text` (stored as UTF-8) or `base64`.
+              properties: { text: { type: string }, base64: { type: string }, group: { type: string } }
+      responses:
+        '200':
+          {
+            description: '{ cid, bytes }',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Block' } } },
+          }
+        '400': { description: Neither text nor base64 }
+  /blocks/{cid}:
+    get:
+      summary: Read a block, locally or from peers.
+      parameters:
+        - { name: cid, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/group' }
+        - { name: timeout_ms, in: query, schema: { type: integer, default: 15000 } }
+      responses:
+        '200':
+          {
+            description: '{ cid, bytes, base64 }',
+            content: { application/json: { schema: { $ref: '#/components/schemas/Block' } } },
+          }
+        '409': { description: The block cannot be fetched or decrypted }
   /tasks/{task_id}/receipt:
     post:
       summary: Accept or reject a delivered result by hand.
