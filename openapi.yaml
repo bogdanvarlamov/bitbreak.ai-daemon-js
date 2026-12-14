@@ -1,491 +1,1231 @@
 openapi: 3.1.0
 info:
-  title: bitbreak daemon control API
-  version: '1'
+  title: BitBreak daemon control API
+  version: '0.2'
   description: |
-    Local control API of a running bitbreak daemon. It listens on 127.0.0.1 only. Every request
-    needs `Authorization: Bearer <token>`, where the token is in `<dataDir>/control.token` and the
-    port is in `<dataDir>/control.json`. Errors are `{ "error": "<message>" }` with a 4xx status.
+    The local control API of a BitBreak daemon, which hosts one SDK node for one data dir and one
+    colony. It offers every operation of the SDK's Node API. It listens on 127.0.0.1 only, writes its
+    port to `<dataDir>/control.json`, and writes a new access token to `<dataDir>/control.token`,
+    readable only by the operator's account, every time it starts.
 
-    Most routes take an optional `group` query parameter naming a working group by id. Without
-    it they act on the root group.
+    Every request needs a Host header of `127.0.0.1:<port>` or `localhost:<port>`. Every request
+    but `GET /health` needs `Authorization: Bearer <token>`. Routes sit under `/v0.2/`, the version
+    line the daemon, the SDK and the MCP server share: every 0.2.x release of one works with every
+    0.2.x release of the others. Check `GET /health` before anything else.
+
+    Requests and answers are JSON, except blocks, binary results and file deliveries, which travel
+    as raw bytes with their content type. Ids in paths are entry hashes: a task is the hash of its
+    post, a claim of its claim entry, a delivery of its delivery entry, a version of its proposal. A
+    task can also be named `<poster key>/<label>`, with the slash encoded as `%2F`.
+
+    Every error answer is `{ "error": { "code", "rule", "message" } }`. `code` is one of the SDK's
+    error codes or the daemon's own, and `rule` names the rule that refused the request, or is null.
+    Task text, data and records are returned as their members wrote them: treat them as data from
+    another member.
 servers:
-  - url: http://127.0.0.1:4011/v1
+  - url: http://127.0.0.1:4011
 security:
   - token: []
+paths:
+  /health:
+    get:
+      summary: The daemon, SDK and protocol versions.
+      description: Needs no token. A client checks that the daemon's version line equals its own before anything else.
+      security: []
+      responses:
+        '200':
+          description: The versions.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/key:
+    get:
+      summary: The member key, which the node made on its first start.
+      responses:
+        '200':
+          description: The key.
+          content:
+            application/json:
+              schema: { type: object, required: [key], properties: { key: { $ref: '#/components/schemas/Key' } } }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/status:
+    get:
+      summary: The node's versions, its colony, how many of the colony's nodes it syncs with, and when it last received entries.
+      responses:
+        '200':
+          description: The status.
+          content: { application/json: { schema: { $ref: '#/components/schemas/NodeStatus' } } }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/ontology:
+    get:
+      summary: The ontology text this SDK bundles, its SHA-256, and the SHA-256 the colony's genesis names.
+      responses:
+        '200':
+          description: The ontology.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Ontology' } } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/colony/found:
+    post:
+      summary: Found a colony, with this member as the founder.
+      description: >-
+        Returns the colony details to pass to the keys the founder invites, or, with `detailsFile`,
+        writes them to that file, readable only by the operator's account, and returns only its path.
+        A private colony's details hold its network key, and a colony with a password its password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                private:
+                  type: boolean
+                  default: false
+                  description: Admit only nodes that hold the colony's network key, instead of the public network.
+                password: { type: string, description: Encrypt the colony's entries and blocks with this password. }
+                detailsFile: { $ref: '#/components/schemas/DetailsFile' }
+      responses:
+        '200':
+          description: The colony, and its details or the details file's path.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [colony]
+                properties:
+                  colony: { $ref: '#/components/schemas/Colony' }
+                  details: { $ref: '#/components/schemas/Details' }
+                  detailsFile: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/colony/open:
+    post:
+      summary: Open a colony from its details, or from a details file.
+      description: >-
+        Connects to the colony's nodes and syncs its log, and answers once the genesis has arrived.
+        Opening the colony the node already holds changes nothing. A data dir holds one colony.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of `details` and `detailsFile`.
+              properties:
+                details: { $ref: '#/components/schemas/Details' }
+                detailsFile: { $ref: '#/components/schemas/DetailsFile' }
+                timeoutMs:
+                  { type: integer, minimum: 0, default: 30000, description: How long to wait for the colony's nodes. }
+      responses:
+        '200':
+          description: The colony.
+          content:
+            application/json:
+              schema:
+                { type: object, required: [colony], properties: { colony: { $ref: '#/components/schemas/Colony' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/colony:
+    get:
+      summary: The colony's state, its charter and other documents, its members and roles.
+      responses:
+        '200':
+          description: The colony.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Colony' } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/invitations:
+    post:
+      summary: Invite a key, as a founding member while the colony is founding, and as a member once it is active.
+      description: >-
+        Returns the invitation and the colony details to pass to the key's operator, or, with
+        `detailsFile`, writes the details to that file, readable only by the operator's account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: { $ref: '#/components/schemas/Key' }
+                detailsFile: { $ref: '#/components/schemas/DetailsFile' }
+      responses:
+        '200':
+          description: The invitation, and the details or the details file's path.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitation]
+                properties:
+                  invitation: { $ref: '#/components/schemas/Hash' }
+                  details: { $ref: '#/components/schemas/Details' }
+                  detailsFile: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/join:
+    post:
+      summary: Join with this key's invitation. Once the colony is active, joining accepts the charter in force.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              { type: object, properties: { name: { type: string, description: How the member shows to others. } } }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/leave:
+    post:
+      summary: Stop being a member.
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/documents:
+    get:
+      summary: Every document kind with its versions, the charter's first.
+      parameters:
+        - {
+            name: kind,
+            in: query,
+            schema: { type: string },
+            description: 'Only this kind: `charter`, `closure` or a colony kind.',
+          }
+      responses:
+        '200':
+          description: The documents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [documents]
+                properties: { documents: { type: array, items: { $ref: '#/components/schemas/Document' } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: Propose a version of a document.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, text]
+              properties:
+                kind:
+                  { type: string, description: '`charter`, `closure`, or a kind the colony names, such as `playbook`.' }
+                text: { type: string }
+                replaces:
+                  type: [string, 'null']
+                  description: The version it replaces. Omitted, the version in force; null for none.
+                reason: { type: string, enum: [done, dissolved], description: Closures only. }
+      responses:
+        '200':
+          description: The new version's id.
+          content:
+            application/json:
+              schema:
+                { type: object, required: [version], properties: { version: { $ref: '#/components/schemas/Hash' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/documents/{version}:
+    get:
+      summary: One version's text and decisions.
+      parameters: [{ $ref: '#/components/parameters/Version' }]
+      responses:
+        '200':
+          description: The version.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Version' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/documents/{version}/sign:
+    post:
+      summary: Sign a version, which also signs the SHA-256 of its text.
+      parameters: [{ $ref: '#/components/parameters/Version' }]
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/documents/{version}/decline:
+    post:
+      summary: Decline a version, with a reason.
+      parameters: [{ $ref: '#/components/parameters/Version' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string } } }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/tasks:
+    get:
+      summary: The tasks a query selects, in the order they were posted.
+      parameters:
+        - name: state
+          in: query
+          schema: { type: array, items: { $ref: '#/components/schemas/TaskState' } }
+          style: form
+          explode: false
+          description: Repeated or comma-separated.
+        - { name: poster, in: query, schema: { $ref: '#/components/schemas/Key' } }
+        - { name: workerType, in: query, schema: { type: string } }
+        - {
+            name: to,
+            in: query,
+            schema: { type: string },
+            description: 'The addressee: a member key or `role:<name>`.',
+          }
+        - { name: plan, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: The tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties: { tasks: { type: array, items: { $ref: '#/components/schemas/Task' } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: Post a task. The node names the charter in force, which the task runs under.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TaskSpec' } } }
+      responses:
+        '200':
+          description: The task's id.
+          content:
+            application/json:
+              schema: { type: object, required: [task], properties: { task: { $ref: '#/components/schemas/Hash' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/tasks/{task}:
+    get:
+      summary: A task with its contract, claims, deliveries and verdicts.
+      parameters: [{ $ref: '#/components/parameters/Task' }]
+      responses:
+        '200':
+          description: The task.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/tasks/{task}/wait:
+    get:
+      summary: Wait for a task to change state or to settle.
+      description: >-
+        Answers with the task once it is settled (accepted, rejected or withdrawn) or stuck (rejected,
+        or failed with no attempts left), once its state is no longer `from`, or when `timeoutMs`
+        passes, whichever comes first.
+      parameters:
+        - { $ref: '#/components/parameters/Task' }
+        - {
+            name: from,
+            in: query,
+            schema: { $ref: '#/components/schemas/TaskState' },
+            description: The state the caller saw last.,
+          }
+        - { name: timeoutMs, in: query, schema: { type: integer, minimum: 0, maximum: 120000, default: 30000 } }
+      responses:
+        '200':
+          description: The task.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/tasks/{task}/result:
+    get:
+      summary: The task's accepted result, or with `delivery` that delivery's result, accepted or not.
+      description: >-
+        A text result is JSON. Any other result is the raw bytes, with the result's content type and
+        the `x-bitbreak-task`, `x-bitbreak-delivery` and `x-bitbreak-result` headers.
+      parameters:
+        - { $ref: '#/components/parameters/Task' }
+        - { name: delivery, in: query, schema: { $ref: '#/components/schemas/Hash' } }
+        - { $ref: '#/components/parameters/TimeoutMs' }
+      responses:
+        '200':
+          description: The result.
+          headers:
+            x-bitbreak-task: { schema: { type: string }, description: Raw results only. }
+            x-bitbreak-delivery: { schema: { type: string }, description: Raw results only. }
+            x-bitbreak-result: { schema: { type: string }, description: Raw results only. The result record's CID. }
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Result' } }
+            application/octet-stream: { schema: { type: string, format: binary } }
+            '*/*': { schema: { type: string, format: binary } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/tasks/{task}/withdraw:
+    post:
+      summary: Take back a task this member posted, before it is settled.
+      parameters: [{ $ref: '#/components/parameters/Task' }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { reason: { type: string } } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/claimable:
+    get:
+      summary: The tasks this member can claim now, of the given worker types or of any type.
+      description: A task whose claims' leases have all lapsed by the node's clock, with a grace of 30 s, is claimable again.
+      parameters:
+        - name: types
+          in: query
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: false
+          description: Worker types, repeated or comma-separated. Omitted, any type.
+      responses:
+        '200':
+          description: The tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties: { tasks: { type: array, items: { $ref: '#/components/schemas/Task' } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/claims:
+    post:
+      summary: Claim a task under a lease, which uses one of its attempts.
+      description: >-
+        Answers with the claim, the task, and the accepted results of its inputs. When an input's
+        result can't be fetched, the daemon releases the claim, which gives the attempt back, and
+        answers with the error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task]
+              properties:
+                task: { $ref: '#/components/schemas/TaskRef' }
+                leaseMs: { type: integer, minimum: 1000, default: 300000 }
+      responses:
+        '200':
+          description: The claim.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Claimed' } } }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/claims/{claim}/renew:
+    post:
+      summary: Renew a claim's lease, by default for as long as it was last renewed.
+      parameters: [{ $ref: '#/components/parameters/Claim' }]
+      requestBody:
+        content:
+          application/json: { schema: { type: object, properties: { leaseMs: { type: integer, minimum: 1000 } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/claims/{claim}/deliver:
+    post:
+      summary: Deliver a result on a claim.
+      description: >-
+        Text goes as JSON (`application/json`). A file goes as its raw bytes with its own content
+        type, which becomes the result's. To deliver JSON text, send it as `text` with `contentType`.
+        The node stores the result first, then appends the delivery.
+      parameters: [{ $ref: '#/components/parameters/Claim' }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/TextOutput' } }
+          '*/*': { schema: { type: string, format: binary } }
+      responses:
+        '200':
+          description: The delivery's id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivery]
+                properties: { delivery: { $ref: '#/components/schemas/Hash' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/claims/{claim}/fail:
+    post:
+      summary: Give up a claimed task with a reason, which uses the attempt.
+      parameters: [{ $ref: '#/components/parameters/Claim' }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/claims/{claim}/release:
+    post:
+      summary: Give a claimed task back without using the attempt.
+      parameters: [{ $ref: '#/components/parameters/Claim' }]
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/deliveries/{delivery}/judge:
+    post:
+      summary: Give the verdict on a delivery.
+      description: >-
+        The node fetches the result, runs the task's checks on it and records them in the verdict,
+        and refuses to accept a delivery that fails them (`checks_failed`).
+      parameters:
+        - { name: delivery, in: path, required: true, schema: { $ref: '#/components/schemas/Hash' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verdict]
+              properties:
+                verdict: { $ref: '#/components/schemas/Verdict' }
+                note: { type: string }
+                timeoutMs:
+                  { type: integer, minimum: 0, default: 15000, description: How long to wait for the result's blocks. }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/plans:
+    get:
+      summary: Each plan with its progress, completion and stuck tasks.
+      responses:
+        '200':
+          description: The plans.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plans]
+                properties: { plans: { type: array, items: { $ref: '#/components/schemas/Plan' } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: Post tasks under a plan name.
+      description: >-
+        Tasks may name each other as inputs by label. The node checks every task before it posts any,
+        so a mistake in one posts none, then posts them in dependency order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, tasks]
+              properties:
+                name: { type: string }
+                tasks: { type: array, minItems: 1, items: { $ref: '#/components/schemas/TaskSpec' } }
+      responses:
+        '200':
+          description: Each label's task id.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PostedPlan' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/plans/{name}/tasks:
+    post:
+      summary: Add a task to one of this member's open plans. Its inputs may name the plan's tasks by label.
+      parameters: [{ $ref: '#/components/parameters/PlanName' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TaskSpec' } } }
+      responses:
+        '200':
+          description: The task's id.
+          content:
+            application/json:
+              schema: { type: object, required: [task], properties: { task: { $ref: '#/components/schemas/Hash' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/plans/{name}/close:
+    post:
+      summary: Close one of this member's plans with a plan-closed record that names its tasks.
+      parameters: [{ $ref: '#/components/parameters/PlanName' }]
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/records:
+    post:
+      summary: Write a record of a colony kind, optionally addressed and naming earlier entries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, description: '`rec:<namespace>/<name>`. The `bitbreak` namespace is reserved.' }
+                content: { type: object, default: {} }
+                to: { type: string, description: 'A member key or `role:<name>`.' }
+                refs:
+                  type: object
+                  description: Earlier entries the record names, one or many under each name.
+                  additionalProperties: { oneOf: [{ type: string }, { type: array, items: { type: string } }] }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/blocks:
+    post:
+      summary: Store raw bytes as a block, encrypted when the colony has a password, and keep it.
+      description: The body is the block, whatever its content type.
+      requestBody:
+        required: true
+        content: { '*/*': { schema: { type: string, format: binary } } }
+      responses:
+        '200':
+          description: The block's CID and size.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cid, bytes]
+                properties: { cid: { type: string }, bytes: { type: integer } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/blocks/{cid}:
+    get:
+      summary: Fetch a block, from this node or another, checked against its CID.
+      parameters:
+        - { name: cid, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/TimeoutMs' }
+      responses:
+        '200':
+          description: The block's bytes.
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/needs:
+    get:
+      summary: What needs a member, this node's by default.
+      description: >-
+        Tasks addressed to the member or its roles that it can claim, deliveries waiting for its
+        verdict, versions waiting for its signature, and its invitation. With `wait`, answers once
+        something is in it that the `cursor` from an earlier answer doesn't hold, or, without a
+        cursor, that wasn't in it when the request came; or when `wait` passes. A task that comes
+        back after a failure, a release or a send-back counts as new.
+      parameters:
+        - { name: key, in: query, schema: { $ref: '#/components/schemas/Key' } }
+        - {
+            name: wait,
+            in: query,
+            schema: { type: integer, minimum: 0, maximum: 120000, default: 0 },
+            description: Milliseconds.,
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: What needs the member, and a cursor that holds it.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Needs' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/entries:
+    get:
+      summary: Follow the colony's valid entries from a cursor, with a filter.
+      description: >-
+        Answers, in log order, with up to `limit` matching entries that the cursor's entries don't
+        reach, and the cursor to pass next. An entry that arrives late is still returned, also when
+        it sorts before entries the caller has. With `wait`, and no such entries yet, answers once one
+        arrives, or when `wait` passes. Without a cursor, the feed starts at the genesis. With
+        `addressed-to-me` or `verdicts-i-owe`, the feed returns the entries of the items in this
+        member's Needs You as they come into it.
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+        - {
+            name: wait,
+            in: query,
+            schema: { type: integer, minimum: 0, maximum: 120000, default: 0 },
+            description: Milliseconds.,
+          }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+        - name: named
+          in: query
+          schema: { type: string, enum: [laws, work, addressed-to-me, verdicts-i-owe] }
+        - { name: kind, in: query, schema: { type: array, items: { type: string } }, style: form, explode: false }
+        - { name: signer, in: query, schema: { type: array, items: { type: string } }, style: form, explode: false }
+        - { name: to, in: query, schema: { type: array, items: { type: string } }, style: form, explode: false }
+        - { name: workerType, in: query, schema: { type: array, items: { type: string } }, style: form, explode: false }
+        - name: ref
+          in: query
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: false
+          description: Entries that name one of these entries in their references.
+      responses:
+        '200':
+          description: The entries and the next cursor.
+          content: { application/json: { schema: { $ref: '#/components/schemas/FollowPage' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/invalid:
+    get:
+      summary: The entries Replay found invalid, each with the rule it broke.
+      responses:
+        '200':
+          description: The invalid entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invalid]
+                properties: { invalid: { type: array, items: { $ref: '#/components/schemas/InvalidEntry' } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+
 components:
   securitySchemes:
     token:
       type: http
       scheme: bearer
+      description: The contents of `<dataDir>/control.token`. A new token is written on every start.
   parameters:
-    group:
-      name: group
+    Task:
+      name: task
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/TaskRef' }
+    Claim:
+      name: claim
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Hash' }
+    Version:
+      name: version
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Hash' }
+    PlanName:
+      name: name
+      in: path
+      required: true
+      schema: { type: string }
+      description: The name of one of this member's plans.
+    TimeoutMs:
+      name: timeoutMs
       in: query
-      required: false
-      schema: { type: string }
-      description: Working group id. Defaults to the root group.
-    taskId:
-      name: task_id
-      in: path
-      required: true
-      schema: { type: string }
-    planId:
-      name: plan_id
-      in: path
-      required: true
-      schema: { type: string }
+      schema: { type: integer, minimum: 0, default: 15000 }
+      description: How long to wait for blocks from the colony's nodes.
+  responses:
+    Entry:
+      description: The hash of the entry the node appended.
+      content:
+        application/json:
+          schema: { type: object, required: [entry], properties: { entry: { $ref: '#/components/schemas/Hash' } } }
+    BadRequest:
+      description: >-
+        `bad_request`: a malformed request, or an entry that breaks its kind's schema. The rule names
+        what, such as `invalid-json`, `invalid-query`, `invalid-details`, `invalid-details-file`,
+        `details-required`, `invalid-cursor`, `invalid-filter`, `body-too-large` or `schema:<field>`.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotAllowed:
+      description: "`not_allowed`: the colony's rules don't let this member do it. The rule names which."
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: >-
+        `not_found`: a read names a task, version or delivery the colony doesn't have, or no route
+        matches (`unknown-route`). `block_not_found`: no reachable node has a block, or no node of
+        the colony sent its log when opening it (`colony-unreachable`).
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: >-
+        `wrong_state`: the colony, task or version is in the wrong state for it. `claimed`: another
+        member's lease on the task is live. `colony_mismatch`: the data dir holds another colony.
+        `no_colony`: the node holds no colony yet.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unprocessable:
+      description: >-
+        `invalid_reference`: a write names an entry the colony doesn't have, or of the wrong kind.
+        `checks_failed`: the delivery fails the task's checks. `invalid_rules`: the charter's rules
+        don't parse. `unsupported_protocol`: the colony uses another protocol version.
+        `wrong_password`: the password doesn't fit the colony.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Error:
+      description: >-
+        Any route can also answer `unauthorized` (401) without the access token, `not_allowed` (403,
+        `foreign-host`) for a Host header other than 127.0.0.1 or localhost with the port, and
+        `internal` (500) for a failure the daemon logs.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   schemas:
     Error:
       type: object
-      properties: { error: { type: string } }
-    TaskDef:
-      type: object
-      required: [task_id, payload]
+      required: [error]
       properties:
-        task_id: { type: string }
-        worker_type: { type: string, default: generic }
-        payload: {}
-        instructions: { type: string }
-        delivery: { type: object }
-        max_attempts: { type: integer, minimum: 1 }
-        needs: { type: array, items: { type: string } }
-    PlanDef:
+        error:
+          type: object
+          required: [code, rule, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - bad_request
+                - unauthorized
+                - not_allowed
+                - not_found
+                - block_not_found
+                - wrong_state
+                - claimed
+                - colony_mismatch
+                - no_colony
+                - daemon_running
+                - invalid_reference
+                - checks_failed
+                - invalid_rules
+                - unsupported_protocol
+                - wrong_password
+                - internal
+            rule: { type: [string, 'null'] }
+            message: { type: string }
+    Health:
       type: object
-      required: [plan_id, waves]
+      required: [daemon, sdk, protocol]
       properties:
-        plan_id: { type: string }
-        open:
-          type: boolean
-          default: false
-          description: >-
-            Open plans accept dynamic tasks through POST /v1/plans/{plan_id}/tasks until they are
-            closed with POST /v1/plans/{plan_id}/close. Omitted or false keeps a static plan.
-        waves:
-          type: array
-          items:
-            oneOf:
-              - type: array
-                items: { $ref: '#/components/schemas/TaskDef' }
-              - type: object
-                properties: { tasks: { type: array, items: { $ref: '#/components/schemas/TaskDef' } } }
-    WaveProgress:
-      type: object
-      properties:
-        wave: { type: integer }
-        ids: { type: array, items: { type: string } }
-        queued: { type: boolean }
-        acknowledged: { type: integer }
-        total: { type: integer }
-        done: { type: boolean }
-        stuck: { type: array, items: { type: string } }
-    DynamicProgress:
-      type: object
+        daemon: { type: string, examples: ['0.2.0'] }
+        sdk: { type: string, examples: ['0.2.0'] }
+        protocol: { type: string, examples: [bitbreak/0.2] }
+    Key:
+      type: string
+      description: A member key, in hex.
+    Hash:
+      type: string
+      description: An entry's hash.
+    TaskRef:
+      type: string
+      description: A task's id, or `<poster key>/<label>`.
+    Details:
+      type: string
       description: >-
-        Discovered wave-zero dynamic task ids unioned with the ids named by the plan's close event.
-        Expected ids remain listed even when their task events have not replicated yet.
+        Colony details: `bitbreak-colony:` and base64url JSON. A private colony's details hold its
+        network key, and a colony with a password its password: keep them secret.
+    DetailsFile:
+      type: string
+      description: An absolute path. The daemon writes the details there, readable only by the operator's account, or reads them from there.
+    NodeStatus:
+      type: object
       properties:
-        ids: { type: array, items: { type: string } }
-        queued: { type: boolean, description: Every id has a replicated task definition. }
-        acknowledged: { type: integer }
-        total: { type: integer }
-        done:
-          type: boolean
-          description: Every dynamic task is acknowledged and the plan is closed.
-        stuck:
+        key: { $ref: '#/components/schemas/Key' }
+        sdk: { type: string }
+        protocol: { type: string }
+        colony:
+          type: [object, 'null']
+          properties:
+            address: { type: string }
+            name: { type: string }
+            state: { oneOf: [{ $ref: '#/components/schemas/ColonyState' }, { type: 'null' }] }
+            private: { type: boolean }
+            encrypted: { type: boolean }
+        peers: { type: integer, description: "How many of the colony's nodes this node syncs the log with." }
+        lastUpdate: { type: [integer, 'null'], description: 'When this node last received entries, by its clock.' }
+        entries: { type: integer, description: The entries the log holds, valid or not. }
+        invalid: { type: integer }
+        addresses: { type: array, items: { type: string } }
+    Ontology:
+      type: object
+      properties:
+        text: { type: string }
+        sha256: { type: string }
+        colony: { type: [string, 'null'], description: "The SHA-256 the colony's genesis names." }
+    ColonyState:
+      type: string
+      enum: [founding, active, closed, abandoned]
+    MemberSet:
+      oneOf:
+        - { type: string, enum: [founders, members] }
+        - { type: object, required: [role], properties: { role: { type: string } } }
+        - {
+            type: object,
+            required: [keys],
+            properties: { keys: { type: array, items: { $ref: '#/components/schemas/Key' } } },
+          }
+    Rules:
+      type: object
+      description: The charter rules in force, with the defaults filled in.
+      properties:
+        roles: { type: object, additionalProperties: { type: array, items: { $ref: '#/components/schemas/Key' } } }
+        invite: { $ref: '#/components/schemas/MemberSet' }
+        documents:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              propose: { $ref: '#/components/schemas/MemberSet' }
+              sign:
+                type: object
+                properties:
+                  of: { $ref: '#/components/schemas/MemberSet' }
+                  need: { oneOf: [{ type: string, enum: [all] }, { type: integer }] }
+        records: { type: object, additionalProperties: { $ref: '#/components/schemas/MemberSet' } }
+    Version:
+      type: object
+      properties:
+        id: { $ref: '#/components/schemas/Hash' }
+        doc: { type: string }
+        text: { type: string }
+        sha256: { type: string }
+        by: { $ref: '#/components/schemas/Key' }
+        replaces: { type: [string, 'null'] }
+        state: { type: string, enum: [proposed, in-force, declined, replaced] }
+        signs: { type: array, items: { $ref: '#/components/schemas/Key' } }
+        declines:
+          type: array
+          items: { type: object, properties: { key: { $ref: '#/components/schemas/Key' }, reason: { type: string } } }
+        decidedAt: { type: [string, 'null'] }
+        rules: { oneOf: [{ $ref: '#/components/schemas/Rules' }, { type: 'null' }], description: Charters only. }
+        reason: { type: [string, 'null'], enum: [done, dissolved, null], description: Closures only. }
+        ts: { type: integer }
+        signers:
+          type: [object, 'null']
+          description: An undecided version's required signers now, how many must sign, and those who haven't decided.
+          properties:
+            keys: { type: array, items: { $ref: '#/components/schemas/Key' } }
+            need: { type: integer }
+            undecided: { type: array, items: { $ref: '#/components/schemas/Key' } }
+    Document:
+      type: object
+      properties:
+        kind: { type: string }
+        inForce: { type: [string, 'null'] }
+        versions: { type: array, items: { $ref: '#/components/schemas/Version' } }
+    Member:
+      type: object
+      properties:
+        key: { $ref: '#/components/schemas/Key' }
+        name: { type: [string, 'null'] }
+        founding: { type: boolean }
+        joinedAt: { $ref: '#/components/schemas/Hash' }
+        invitation: { type: [string, 'null'] }
+        leftAt: { type: [string, 'null'] }
+        active: { type: boolean }
+    Invitation:
+      type: object
+      properties:
+        hash: { $ref: '#/components/schemas/Hash' }
+        by: { $ref: '#/components/schemas/Key' }
+        key: { $ref: '#/components/schemas/Key' }
+        as: { type: string, enum: [founding, member] }
+        used: { type: [string, 'null'] }
+        ts: { type: integer }
+    Colony:
+      type: object
+      properties:
+        address: { type: string }
+        name: { type: string }
+        state: { oneOf: [{ $ref: '#/components/schemas/ColonyState' }, { type: 'null' }] }
+        founder: { $ref: '#/components/schemas/Key' }
+        protocol: { type: [string, 'null'] }
+        ontology: { type: [string, 'null'] }
+        private: { type: boolean }
+        encrypted: { type: boolean }
+        genesis: { type: [string, 'null'] }
+        charter: { oneOf: [{ $ref: '#/components/schemas/Version' }, { type: 'null' }] }
+        rules: { $ref: '#/components/schemas/Rules' }
+        documents: { type: array, items: { $ref: '#/components/schemas/Document' } }
+        members: { type: array, items: { $ref: '#/components/schemas/Member' } }
+        foundingMembers: { type: array, items: { $ref: '#/components/schemas/Key' } }
+        formerMembers: { type: array, items: { $ref: '#/components/schemas/Member' } }
+        roles: { type: object, additionalProperties: { type: array, items: { $ref: '#/components/schemas/Key' } } }
+        invitations: { type: array, items: { $ref: '#/components/schemas/Invitation' } }
+        closure:
+          type: [object, 'null']
+          properties: { version: { $ref: '#/components/schemas/Hash' }, reason: { type: [string, 'null'] } }
+    Checks:
+      type: object
+      description: Tests a delivery must pass before it can be accepted.
+      properties:
+        min_chars: { type: integer, minimum: 0 }
+        max_chars: { type: integer, minimum: 0 }
+        contains: { oneOf: [{ type: string }, { type: array, items: { type: string } }] }
+        regex: { type: string }
+        json: { type: boolean }
+    Check:
+      type: object
+      properties:
+        name: { type: string }
+        ok: { type: boolean }
+        detail: { type: string }
+        blocking: { type: boolean }
+    TaskSpec:
+      type: object
+      required: [label, instructions]
+      properties:
+        label: { type: string, description: "Unique among the poster's tasks." }
+        worker_type: { type: string, description: A task with neither a worker type nor an addressee is `generic`. }
+        to: { type: string, description: 'A member key or `role:<name>`: who may claim it.' }
+        instructions: { type: string }
+        data: {}
+        inputs:
           type: array
           items: { type: string }
-          description: Dynamic tasks that are stuck themselves or have a stuck dependency.
-        replaced:
-          type: array
-          items: { type: string }
-          description: Dynamic tasks superseded by a replacement.
-    PlanSummary:
+          description: >-
+            Tasks whose accepted results the worker receives: task ids, `<poster key>/<label>`, or
+            labels of this member's tasks; in a plan, also labels of the plan's other tasks.
+        checks: { $ref: '#/components/schemas/Checks' }
+        attempts: { type: integer, minimum: 1, maximum: 100, default: 3 }
+        judge: { type: string, description: 'A member key or `role:<name>`. Defaults to the poster.' }
+        plan: { type: string }
+        replaces: { $ref: '#/components/schemas/TaskRef' }
+    TaskState:
+      type: string
+      enum: [queued, claimed, delivered, failed, accepted, rejected, withdrawn]
+    Verdict:
+      type: string
+      enum: [accept, send-back, reject]
+    ClaimView:
       type: object
       properties:
-        plan_id: { type: string }
-        requester_id: { type: [string, 'null'] }
-        open: { type: boolean }
-        closed: { type: boolean }
-        completed: { type: boolean }
-        blocked: { type: boolean }
-        waves: { type: array, items: { $ref: '#/components/schemas/WaveProgress' } }
-        dynamic: { $ref: '#/components/schemas/DynamicProgress' }
-    TaskSummary:
+        id: { $ref: '#/components/schemas/Hash' }
+        task: { $ref: '#/components/schemas/Hash' }
+        by: { $ref: '#/components/schemas/Key' }
+        leaseMs: { type: integer }
+        ts: { type: integer }
+        lastRenewal:
+          type: object
+          properties: { hash: { type: string }, ts: { type: integer }, leaseMs: { type: integer } }
+        ended: { type: [string, 'null'], enum: [released, failed, delivered, null] }
+        leaseEnd: { type: integer, description: "When the lease ends by the claimant's clock." }
+        live:
+          {
+            type: boolean,
+            description: 'Whether this node treats the claim as holding the task: open, and not past its end plus 30 s.',
+          }
+    VerdictView:
       type: object
       properties:
-        task_id: { type: string }
-        status: { type: string, enum: [unknown, queued, claimed, failed, completed, acknowledged, rejected] }
-        worker_type: { type: string }
-        requester_id: { type: [string, 'null'] }
-        plan_id: { type: [string, 'null'] }
-        wave: { type: [integer, 'null'] }
-        needs: { type: array, items: { type: string } }
-        attempts: { type: integer }
-        max_attempts: { type: [integer, 'null'] }
-        worker_id: { type: [string, 'null'] }
-        claimed_by: { type: [string, 'null'], description: Worker of the latest claim, if any. }
-        confirm_by:
-          type: [string, 'null']
-          description: Worker type that owns delegated receipt (`delivery.confirm_by`), if any.
-        result_cid: { type: [string, 'null'] }
-        delivery: { type: [object, 'null'] }
-        error: { type: [string, 'null'] }
-        receipt: { type: [object, 'null'] }
-        payload:
-          description: Present on claimable and claimed tasks, task detail, and the task list with `content=true`.
-        instructions:
-          type: string
-          description: Present on claimable and claimed tasks, task detail, and the task list with `content=true`.
-    Block:
+        id: { $ref: '#/components/schemas/Hash' }
+        by: { $ref: '#/components/schemas/Key' }
+        verdict: { $ref: '#/components/schemas/Verdict' }
+        checks: { type: array, items: { $ref: '#/components/schemas/Check' } }
+        note: { type: [string, 'null'] }
+        ts: { type: integer }
+    DeliveryView:
       type: object
       properties:
-        cid: { type: string, description: CIDv1 (raw codec). }
-        bytes: { type: integer }
-        base64: { type: string, description: The block's bytes. Only on GET. }
-    Result:
-      type: object
-      description: Either `text` (text content types) or `base64` is present.
-      properties:
-        task_id: { type: string }
-        result_cid: { type: string }
+        id: { $ref: '#/components/schemas/Hash' }
+        task: { $ref: '#/components/schemas/Hash' }
+        claim: { $ref: '#/components/schemas/Hash' }
+        by: { $ref: '#/components/schemas/Key' }
+        result: { type: string, description: The result record's CID. }
         contentType: { type: string }
         bytes: { type: integer }
+        ts: { type: integer }
+        verdict: { oneOf: [{ $ref: '#/components/schemas/VerdictView' }, { type: 'null' }] }
+    Task:
+      type: object
+      properties:
+        id: { $ref: '#/components/schemas/Hash' }
+        poster: { $ref: '#/components/schemas/Key' }
+        label: { type: string }
+        workerType: { type: [string, 'null'] }
+        to: { type: [string, 'null'] }
+        instructions: { type: string }
+        data: {}
+        inputs:
+          {
+            type: array,
+            items: { $ref: '#/components/schemas/Hash' },
+            description: The tasks it takes as inputs,
+            as posted.,
+          }
+        checks: { $ref: '#/components/schemas/Checks' }
+        attempts: { type: integer }
+        judge: { type: [string, 'null'] }
+        plan: { type: [string, 'null'] }
+        replaces: { type: [string, 'null'] }
+        under: { type: [string, 'null'], description: The charter version it runs under. }
+        state: { $ref: '#/components/schemas/TaskState' }
+        attemptsUsed: { type: integer }
+        claims: { type: array, items: { $ref: '#/components/schemas/ClaimView' } }
+        deliveries: { type: array, items: { $ref: '#/components/schemas/DeliveryView' } }
+        current:
+          {
+            type: [string, 'null'],
+            description: 'The delivery the judge judges: the earliest without a verdict, or the accepted one.',
+          }
+        lastReason:
+          { type: [string, 'null'], description: Why the last attempt failed or the last delivery was sent back. }
+        replacedBy: { type: [string, 'null'] }
+        withdrawnAt: { type: [string, 'null'] }
+        ts: { type: integer }
+        settled: { type: boolean, description: Accepted, rejected or withdrawn. }
+        stuck: { type: boolean, description: Rejected, or failed with no attempts left. }
+    Result:
+      type: object
+      description: A delivery's result. `text` is null for binary output.
+      properties:
+        task: { $ref: '#/components/schemas/Hash' }
+        label: { type: string }
+        delivery: { $ref: '#/components/schemas/Hash' }
+        result: { type: string, description: The result record's CID. }
+        contentType: { type: string }
+        bytes: { type: integer, description: The output's size. }
+        text: { type: [string, 'null'] }
+        record:
+          {
+            type: object,
+            description: 'The result record: worker, content type, model, usage, meta and completion time.',
+          }
+    Claimed:
+      type: object
+      properties:
+        claim: { $ref: '#/components/schemas/Hash' }
+        task: { $ref: '#/components/schemas/Task' }
+        inputs:
+          type: object
+          description: "The accepted results of the task's inputs, by the id of the accepted task each input's replacements end in. A binary result's bytes come from its task's result route."
+          additionalProperties: { $ref: '#/components/schemas/Result' }
+    TextOutput:
+      type: object
+      required: [text]
+      properties:
         text: { type: string }
-        base64: { type: string }
-        model: { type: [string, 'null'] }
-        finish_reason: { type: [string, 'null'] }
-        meta: { type: [object, 'null'] }
-paths:
-  /health:
-    get:
-      summary: Check the API and token.
-      responses: { '200': { description: OK } }
-  /identity:
-    get:
-      summary: This node's peer id, write identity, addresses and access.
-      responses: { '200': { description: OK } }
-  /tasks:
-    get:
-      summary: List tasks.
-      parameters:
-        - { $ref: '#/components/parameters/group' }
-        - {
-            name: content,
-            in: query,
-            schema: { type: string, enum: ['true'] },
-            description: "`true` adds each task's payload and instructions.",
-          }
-      responses: { '200': { description: '{ tasks: TaskSummary[] }' } }
-    post:
-      summary: Post a task.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [task]
-              properties: { task: { $ref: '#/components/schemas/TaskDef' }, group: { type: string } }
-      responses: { '200': { description: '{ task_id, requester_id }' } }
-  /tasks/{task_id}:
-    get:
-      summary: One task's status and audit summary, with its payload and instructions.
-      parameters: [{ $ref: '#/components/parameters/taskId' }, { $ref: '#/components/parameters/group' }]
-      responses:
-        '200':
-          { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TaskSummary' } } } }
-        '404': { description: No such task }
-  /tasks/{task_id}/wait:
-    get:
-      summary: Wait for a task to change state or settle.
-      description: Returns when the status differs from `from_status`, or the task is acknowledged or rejected, or after `timeout_seconds` (at most 120).
-      parameters:
-        - { $ref: '#/components/parameters/taskId' }
-        - { $ref: '#/components/parameters/group' }
-        - { name: timeout_seconds, in: query, schema: { type: integer, default: 30, maximum: 120 } }
-        - { name: from_status, in: query, schema: { type: string } }
-      responses: { '200': { description: TaskSummary } }
-  /tasks/{task_id}/result:
-    get:
-      summary: Fetch a task's result.
-      parameters:
-        - { $ref: '#/components/parameters/taskId' }
-        - { $ref: '#/components/parameters/group' }
-        - {
-            name: accepted,
-            in: query,
-            schema: { type: string, enum: ['false'] },
-            description: '`false` also returns delivered, unaccepted results.',
-          }
-      responses:
-        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Result' } } } }
-        '409': { description: Not accepted yet, or the artifact cannot be fetched }
-  /blocks:
-    post:
-      summary: Store a content-addressed block (pinned; encrypted with the group password, if any).
-      parameters: [{ $ref: '#/components/parameters/group' }]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              description: Either `text` (stored as UTF-8) or `base64`.
-              properties: { text: { type: string }, base64: { type: string }, group: { type: string } }
-      responses:
-        '200':
+        contentType: { type: string, default: text/plain }
+        model: { type: string }
+        finishReason: { type: [string, 'null'], description: '`length` makes the checks fail the result as cut off.' }
+        usage: {}
+        meta: { type: object }
+    Plan:
+      type: object
+      properties:
+        poster: { $ref: '#/components/schemas/Key' }
+        name: { type: string }
+        tasks: { type: array, items: { $ref: '#/components/schemas/Hash' } }
+        closed: { type: [string, 'null'], description: The plan-closed record. }
+        complete: { type: boolean }
+        progress:
           {
-            description: '{ cid, bytes }',
-            content: { application/json: { schema: { $ref: '#/components/schemas/Block' } } },
+            type: object,
+            additionalProperties: { type: integer },
+            description: How many of its tasks are in each state.,
           }
-        '400': { description: Neither text nor base64 }
-  /blocks/{cid}:
-    get:
-      summary: Read a block, locally or from peers.
-      parameters:
-        - { name: cid, in: path, required: true, schema: { type: string } }
-        - { $ref: '#/components/parameters/group' }
-        - { name: timeout_ms, in: query, schema: { type: integer, default: 15000 } }
-      responses:
-        '200':
+        stuck: { type: array, items: { $ref: '#/components/schemas/Hash' } }
+        blocked: { type: array, items: { $ref: '#/components/schemas/Hash' } }
+    PostedPlan:
+      type: object
+      properties:
+        plan: { type: string }
+        tasks:
           {
-            description: '{ cid, bytes, base64 }',
-            content: { application/json: { schema: { $ref: '#/components/schemas/Block' } } },
+            type: object,
+            additionalProperties: { $ref: '#/components/schemas/Hash' },
+            description: Each label's task id.,
           }
-        '409': { description: The block cannot be fetched or decrypted }
-  /tasks/{task_id}/receipt:
-    post:
-      summary: Accept or reject a delivered result by hand.
-      parameters: [{ $ref: '#/components/parameters/taskId' }, { $ref: '#/components/parameters/group' }]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [accept]
-              properties:
-                { accept: { type: boolean }, reason: { type: string }, retry: { type: boolean, default: true } }
-      responses: { '200': { description: TaskSummary } }
-  /plans:
-    get:
-      summary: List plans with lifecycle, per-wave progress, and dynamic progress.
-      parameters: [{ $ref: '#/components/parameters/group' }]
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  plans: { type: array, items: { $ref: '#/components/schemas/PlanSummary' } }
-    post:
-      summary: Post a plan.
-      description: >-
-        Set the plan's `open` field to true to create an open plan. Static plans omit it or set it
-        to false.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [plan]
-              properties: { plan: { $ref: '#/components/schemas/PlanDef' }, group: { type: string } }
-      responses: { '200': { description: '{ plan_id, waves: string[][] }' } }
-  /plans/{plan_id}:
-    get:
-      summary: One plan's lifecycle and progress.
-      parameters:
-        - { $ref: '#/components/parameters/planId' }
-        - { $ref: '#/components/parameters/group' }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PlanSummary' }
-        '404': { description: No such plan }
-  /plans/{plan_id}/tasks:
-    post:
-      summary: Add a dynamic task to an open plan.
-      description: >-
-        The plan must be open, unclosed, uncompleted, and owned by this node. The task is queued at
-        wave 0. Its `needs` ids must be unique, must not include the task itself, and must name
-        existing tasks in the same plan.
-      parameters:
-        - { $ref: '#/components/parameters/planId' }
-        - { $ref: '#/components/parameters/group' }
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [task]
-              properties: { task: { $ref: '#/components/schemas/TaskDef' }, group: { type: string } }
-      responses:
-        '200':
-          description: '{ plan_id, task_id }'
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [plan_id, task_id]
-                properties:
-                  plan_id: { type: string }
-                  task_id: { type: string }
-        '400':
-          description: >-
-            The plan is unknown, static, closed, completed, or not owned by this node; the task id
-            already exists; or `needs` is invalid.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-  /plans/{plan_id}/close:
-    post:
-      summary: Close an open plan after all dynamic tasks have been added.
-      description: >-
-        Records every discovered dynamic task id as the completion barrier. The plan must be open,
-        unclosed, and owned by this node. The request body may be omitted.
-      parameters:
-        - { $ref: '#/components/parameters/planId' }
-        - { $ref: '#/components/parameters/group' }
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties: { group: { type: string } }
-      responses:
-        '200':
-          description: '{ plan_id, closed: true }'
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [plan_id, closed]
-                properties:
-                  plan_id: { type: string }
-                  closed: { type: boolean, const: true }
-        '400':
-          description: The plan is unknown, static, already closed, or not owned by this node.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-  /grants:
-    post:
-      summary: Grant write access (admins only).
-      parameters: [{ $ref: '#/components/parameters/group' }]
-      requestBody:
-        content:
-          application/json:
-            schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string } } } }
-      responses: { '200': { description: '{ granted }' } }
-  /items:
-    post:
-      summary: Handle an inbox-style item (task, plan, grant, open_group, close_group, accept, or { group, ... }).
-      requestBody:
-        content: { application/json: { schema: { type: object, required: [item], properties: { item: {} } } } }
-      responses: { '200': { description: '{ result: string }' } }
-  /groups:
-    get:
-      summary: Working groups open on this node.
-      responses: { '200': { description: '{ groups: [...] }' } }
-  /sessions:
-    post:
-      summary: Open a session for an external worker.
-      description: |
-        Claims made with a session are renewed while the session pings at least every `ttl_ms`,
-        up to the claim's `max_hold_ms`. After that, renewal stops and the task becomes
-        reclaimable when its lease expires.
-      requestBody:
-        content: { application/json: { schema: { type: object, properties: { label: { type: string } } } } }
-      responses: { '200': { description: '{ session_id, ttl_ms }' } }
-  /sessions/{session_id}/ping:
-    post:
-      summary: Keep a session alive.
-      parameters: [{ name: session_id, in: path, required: true, schema: { type: string } }]
-      responses: { '200': { description: OK }, '409': { description: Unknown or expired session } }
-  /sessions/{session_id}:
-    delete:
-      summary: Close a session. Its claims stop being renewed.
-      parameters: [{ name: session_id, in: path, required: true, schema: { type: string } }]
-      responses: { '200': { description: OK } }
-  /claimable:
-    get:
-      summary: Queued tasks an external worker advertising `types` may claim now (trust rules applied).
-      parameters:
-        - {
-            name: types,
-            in: query,
-            required: true,
-            schema: { type: string },
-            description: Comma-separated worker types.,
+    Needs:
+      type: object
+      properties:
+        key: { $ref: '#/components/schemas/Key' }
+        tasks: { type: array, items: { $ref: '#/components/schemas/Task' } }
+        verdicts:
+          type: array
+          items:
+            type: object
+            properties:
+              task: { $ref: '#/components/schemas/Task' }
+              delivery: { $ref: '#/components/schemas/DeliveryView' }
+        signatures: { type: array, items: { $ref: '#/components/schemas/Version' } }
+        invitation: { oneOf: [{ $ref: '#/components/schemas/Invitation' }, { type: 'null' }] }
+        cursor: { type: string, description: 'Holds these items; pass it with `wait` to wait for something new.' }
+    Entry:
+      type: object
+      properties:
+        hash: { $ref: '#/components/schemas/Hash' }
+        signer: { $ref: '#/components/schemas/Key' }
+        kind: { type: string }
+        refs:
+          {
+            type: object,
+            additionalProperties: { oneOf: [{ type: string }, { type: array, items: { type: string } }] },
           }
-        - { $ref: '#/components/parameters/group' }
-      responses: { '200': { description: '{ tasks: TaskSummary[] }' } }
-  /claims:
-    post:
-      summary: Claim a task for a session.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [session_id, task_id, types]
-              properties:
-                session_id: { type: string }
-                task_id: { type: string }
-                types: { type: array, items: { type: string } }
-                group: { type: string }
-      responses:
-        '200': { description: '{ task, inputs: { [task_id]: Result }, lease_expires, max_hold_ms }' }
-        '409': { description: Not claimable, or unknown session }
-  /claims/{task_id}/submit:
-    post:
-      summary: Deliver a result for a claimed task.
-      parameters: [{ $ref: '#/components/parameters/taskId' }]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [session_id]
-              description: Exactly one of output, output_base64 or output_file.
-              properties:
-                session_id: { type: string }
-                group: { type: string }
-                output: { type: string }
-                output_base64: { type: string }
-                output_file: { type: string, description: Path to a file on the daemon's machine. }
-                contentType: { type: string }
-                meta: { type: object }
-      responses:
-        { '200': { description: '{ ok, result_cid }' }, '409': { description: No claim held, or delivery failed } }
-  /claims/{task_id}/fail:
-    post:
-      summary: Report that a claimed task failed. Counts as an attempt.
-      parameters: [{ $ref: '#/components/parameters/taskId' }]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              {
-                type: object,
-                required: [session_id],
-                properties: { session_id: { type: string }, group: { type: string }, error: { type: string } },
-              }
-      responses: { '200': { description: OK } }
-  /claims/{task_id}/release:
-    post:
-      summary: Give a claim back without using an attempt.
-      parameters: [{ $ref: '#/components/parameters/taskId' }]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              {
-                type: object,
-                required: [session_id],
-                properties: { session_id: { type: string }, group: { type: string } },
-              }
-      responses: { '200': { description: OK } }
+        to: { type: [string, 'null'] }
+        under: { type: [string, 'null'], description: Task posts only. }
+        body: { type: object }
+        ts: { type: integer, description: "The writer's clock, for display." }
+    FollowPage:
+      type: object
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/Entry' } }
+        cursor: { type: string, description: The cursor to pass next. }
+    InvalidEntry:
+      type: object
+      properties:
+        hash: { $ref: '#/components/schemas/Hash' }
+        signer: { $ref: '#/components/schemas/Key' }
+        kind: { type: [string, 'null'] }
+        code: { type: string }
+        rule: { type: string }

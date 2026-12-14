@@ -1,9 +1,9 @@
 export { CONTROL_FILE, TOKEN_FILE, startDaemon } from './daemon.js';
 export type { RunningDaemon, ControlInfo } from './daemon.js';
-export { health } from './api.js';
+export { MAX_BODY_BYTES, MAX_WAIT_MS, health } from './api.js';
 export type { Health } from './api.js';
-export { DaemonError } from './errors.js';
-export type { DaemonErrorCode } from './errors.js';
+export { DaemonError, ERROR_STATUS, INTERNAL, errorAnswer, errorStatus } from './errors.js';
+export type { DaemonErrorCode, ErrorBody } from './errors.js';
 export { LOCK_FILE } from './lock.js';
 export { API_PREFIX, DAEMON_VERSION } from './version.js';
 export { writePrivateFile } from './files.js';

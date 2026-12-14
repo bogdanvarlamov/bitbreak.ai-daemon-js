@@ -87,7 +87,7 @@ Ids in paths are entry hashes. A task can also be named as `<poster key>/<label>
 | `GET /v0.2/claimable` | Claimable tasks for given worker types |
 | `POST /v0.2/claims`, `GET /v0.2/claims` | Claim and hold, optionally in a session; list held claims |
 | `POST /v0.2/claims/{claim}/deliver` | Deliver text as JSON or a file as raw bytes |
-| `POST /v0.2/claims/{claim}/fail`, `.../release` | Fail with a reason; release |
+| `POST /v0.2/claims/{claim}/renew`, `.../fail`, `.../release` | Renew the lease (the daemon renews held claims itself); fail with a reason; release |
 | `POST /v0.2/deliveries/{delivery}/judge` | Accept, send back or reject, with a note |
 | `GET /v0.2/plans`, `POST /v0.2/plans`, `POST /v0.2/plans/{name}/tasks`, `POST /v0.2/plans/{name}/close` | Plan progress; post a plan; add a task; close it |
 | `POST /v0.2/records` | Write a record |

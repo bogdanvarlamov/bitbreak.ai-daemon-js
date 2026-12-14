@@ -15,13 +15,13 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
   - [x] 2.2 Add the data dir lock with the holder's process id, taking over a lock left by a dead process. _Requirements: 1.4_
   - [x] 2.3 Keep 0.1's loopback server, `control.json` and owner-only `control.token`; add the Host header check and the unprefixed health check with versions. _Requirements: 2.1, 2.2, 2.3, 2.4_
 
-- [ ] 3. Control API routes
-  - [ ] 3.1 Add the colony routes: key, status, ontology, found, open and colony, with details returned or written to a details file. _Requirements: 2.5, 2.6, 3.1, 3.2_
-  - [ ] 3.2 Add the membership and document routes: invitations, join, leave, documents, propose, sign and decline. _Requirements: 3.1, 3.2_
-  - [ ] 3.3 Add the task, plan, record and block routes, with raw bytes for blocks and binary results and deliveries. _Requirements: 3.1, 3.2, 3.4_
-  - [ ] 3.4 Add the reading routes: tasks, task, claimable, plans, result, needs, entries and invalid, with long polling for `needs`, `entries` and task waits. _Requirements: 3.1, 5.1, 5.2, 5.3_
-  - [ ] 3.5 Map SDK errors to the design's error answers and statuses. _Requirements: 3.3_
-  - [ ] 3.6 Rewrite `openapi.yaml` for every route, input, output and error. _Requirements: 3.5_
+- [x] 3. Control API routes
+  - [x] 3.1 Add the colony routes: key, status, ontology, found, open and colony, with details returned or written to a details file. _Requirements: 2.5, 2.6, 3.1, 3.2_
+  - [x] 3.2 Add the membership and document routes: invitations, join, leave, documents, propose, sign and decline. _Requirements: 3.1, 3.2_
+  - [x] 3.3 Add the task, plan, record and block routes, with raw bytes for blocks and binary results and deliveries. _Requirements: 3.1, 3.2, 3.4_
+  - [x] 3.4 Add the reading routes: tasks, task, claimable, plans, result, needs, entries and invalid, with long polling for `needs`, `entries` and task waits. _Requirements: 3.1, 5.1, 5.2, 5.3_
+  - [x] 3.5 Map SDK errors to the design's error answers and statuses. _Requirements: 3.3_
+  - [x] 3.6 Rewrite `openapi.yaml` for every route, input, output and error. _Requirements: 3.5_
 
 - [ ] 4. Held claims and sessions
   - [ ] 4.1 Hold every claim made through the API: renew every third of the lease, stop at the hold limit (also per worker type) or when the claim ends, and then let the lease lapse. _Requirements: 4.1, 4.3, 4.4_

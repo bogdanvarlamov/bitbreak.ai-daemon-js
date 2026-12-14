@@ -49,9 +49,11 @@ export async function startDaemon(config: DaemonConfig = {}): Promise<RunningDae
   const infoFile = path.join(dataDir, CONTROL_FILE);
   let node: BitbreakNode | undefined;
   let server: http.Server | undefined;
+  const ending = new AbortController();
 
   const shutDown = async () => {
     try {
+      ending.abort();
       if (server) {
         server.closeAllConnections();
         await new Promise<void>((r) => server!.close(() => r()));
@@ -68,7 +70,7 @@ export async function startDaemon(config: DaemonConfig = {}): Promise<RunningDae
     node = await createNode({ ...config.node, dataDir, logger });
     for (const w of config.workers ?? []) node.work(w);
     for (const j of config.judges ?? []) node.judgeWith(j);
-    server = http.createServer(controlApi({ node, logger, token }));
+    server = http.createServer(controlApi({ node, logger, token, stopping: ending.signal }));
     const port = await new Promise<number>((resolve, reject) => {
       server!.once('error', reject);
       server!.listen(config.control?.port ?? DEFAULT_CONTROL_PORT, '127.0.0.1', () =>
