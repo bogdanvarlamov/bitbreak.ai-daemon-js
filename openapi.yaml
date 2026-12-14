@@ -425,13 +425,61 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/claims:
+  /v0.2/sessions:
     post:
-      summary: Claim a task under a lease, which uses one of its attempts.
+      summary: Open a session, which keeps the claims made in it renewed while it pings.
       description: >-
-        Answers with the claim, the task, and the accepted results of its inputs. When an input's
-        result can't be fetched, the daemon releases the claim, which gives the attempt back, and
-        answers with the error.
+        The session ends when its caller ends it, or `ttlMs` after its last ping. Then the daemon
+        stops renewing its claims, and their leases lapse. Ping every third of `ttlMs`.
+      responses:
+        '200':
+          description: The session.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/sessions/{id}/ping:
+    post:
+      summary: Keep a session alive.
+      parameters: [{ $ref: '#/components/parameters/SessionId' }]
+      responses:
+        '200':
+          description: The session.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.2/sessions/{id}:
+    delete:
+      summary: End a session. The daemon stops renewing its claims at once.
+      parameters: [{ $ref: '#/components/parameters/SessionId' }]
+      responses:
+        '200':
+          description: The session that ended.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /v0.2/claims:
+    get:
+      summary: The claims the daemon holds for callers, with their sessions and when their renewals stop.
+      responses:
+        '200':
+          description: The held claims.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [claims]
+                properties: { claims: { type: array, items: { $ref: '#/components/schemas/HeldClaim' } } }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: Claim a task under a lease, which uses one of its attempts, and hold the claim.
+      description: >-
+        Answers with the claim, the task, the accepted results of its inputs, and the held claim.
+        When an input's result can't be fetched, the daemon releases the claim, which gives the
+        attempt back, and answers with the error. The daemon renews the claim every third of its
+        lease until it is delivered, failed or released, its task settles, the hold limit passes
+        (60 minutes unless the daemon's config says otherwise, also per worker type), or, for a claim
+        made in a session, the session ends. Then it stops renewing, and the lease lapses: the
+        attempt counts, and another member can claim the task. A claim in a session counts as a ping.
       requestBody:
         required: true
         content:
@@ -442,6 +490,7 @@ paths:
               properties:
                 task: { $ref: '#/components/schemas/TaskRef' }
                 leaseMs: { type: integer, minimum: 1000, default: 300000 }
+                session: { type: string, description: The session to make the claim in. }
       responses:
         '200':
           description: The claim.
@@ -471,7 +520,7 @@ paths:
       description: >-
         Text goes as JSON (`application/json`). A file goes as its raw bytes with its own content
         type, which becomes the result's. To deliver JSON text, send it as `text` with `contentType`.
-        The node stores the result first, then appends the delivery.
+        The node stores the result first, then appends the delivery, and the daemon stops holding the claim.
       parameters: [{ $ref: '#/components/parameters/Claim' }]
       requestBody:
         required: true
@@ -494,7 +543,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /v0.2/claims/{claim}/fail:
     post:
-      summary: Give up a claimed task with a reason, which uses the attempt.
+      summary: Give up a claimed task with a reason, which uses the attempt. The daemon stops holding the claim.
       parameters: [{ $ref: '#/components/parameters/Claim' }]
       requestBody:
         required: true
@@ -509,7 +558,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /v0.2/claims/{claim}/release:
     post:
-      summary: Give a claimed task back without using the attempt.
+      summary: Give a claimed task back without using the attempt. The daemon stops holding the claim.
       parameters: [{ $ref: '#/components/parameters/Claim' }]
       responses:
         '200': { $ref: '#/components/responses/Entry' }
@@ -778,6 +827,11 @@ components:
       required: true
       schema: { type: string }
       description: The name of one of this member's plans.
+    SessionId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
     TimeoutMs:
       name: timeoutMs
       in: query
@@ -800,8 +854,8 @@ components:
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     NotFound:
       description: >-
-        `not_found`: a read names a task, version or delivery the colony doesn't have, or no route
-        matches (`unknown-route`). `block_not_found`: no reachable node has a block, or no node of
+        `not_found`: a read names a task, version or delivery the colony doesn't have, a session has
+        ended (`unknown-session`), or no route matches (`unknown-route`). `block_not_found`: no reachable node has a block, or no node of
         the colony sent its log when opening it (`colony-unreachable`).
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Conflict:
@@ -1141,10 +1195,29 @@ components:
             type: object,
             description: 'The result record: worker, content type, model, usage, meta and completion time.',
           }
+    Session:
+      type: object
+      properties:
+        id: { type: string }
+        createdAt: { type: integer }
+        lastPing: { type: integer }
+        ttlMs: { type: integer, description: The session ends this long after its last ping. }
+    HeldClaim:
+      type: object
+      properties:
+        claim: { $ref: '#/components/schemas/Hash' }
+        task: { $ref: '#/components/schemas/Hash' }
+        session: { type: [string, 'null'] }
+        since: { type: integer, description: "When the daemon started holding it, by the daemon's clock." }
+        renewsUntil:
+          type: integer
+          description: When renewals stop, at the hold limit, or sooner when the session's time to live runs out first without a ping.
+        lastRenewal: { type: integer, description: The claim's last renewal, or the claim itself. }
     Claimed:
       type: object
       properties:
         claim: { $ref: '#/components/schemas/Hash' }
+        held: { $ref: '#/components/schemas/HeldClaim' }
         task: { $ref: '#/components/schemas/Task' }
         inputs:
           type: object

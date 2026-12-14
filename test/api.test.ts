@@ -325,6 +325,51 @@ describe('control API routes', { concurrency: false }, () => {
     await ok(post(b, `claims/${claim}/release`));
   });
 
+  test('held claims and sessions', T, async () => {
+    const { task } = await ok(post(a, 'tasks', { label: 'in-session', worker_type: 'writing', instructions: 'Do.' }));
+    const plain = (await ok(post(a, 'tasks', { label: 'no-session', worker_type: 'writing', instructions: 'Do.' })))
+      .task;
+    await claimableOnB(task, 'writing');
+    await claimableOnB(plain, 'writing');
+    await refused(post(b, 'claims', { task, session: 'nope' }), 404, 'not_found', 'unknown-session');
+    assert.equal((await ok(get(b, `tasks/${task}`))).claims.length, 0, 'an unknown session claims nothing');
+
+    const session = await ok(post(b, 'sessions'));
+    assert.equal(session.ttlMs, 30000);
+    const inSession = await ok(post(b, 'claims', { task, session: session.id }));
+    assert.equal(inSession.held.session, session.id);
+    assert.equal(inSession.held.claim, inSession.claim);
+    assert.ok(inSession.held.renewsUntil <= session.lastPing + session.ttlMs + 1000);
+    const withoutSession = await ok(post(b, 'claims', { task: plain, leaseMs: 3000 }));
+    assert.equal(withoutSession.held.session, null);
+    assert.equal(withoutSession.held.renewsUntil, withoutSession.held.since + 3_600_000);
+    await until(
+      async () => {
+        const c = (await ok(get(b, `tasks/${plain}`))).claims[0];
+        return c.lastRenewal.hash !== c.id;
+      },
+      10000,
+      'the daemon to renew the held claim',
+    );
+    assert.deepEqual(
+      (await ok(get(b, 'claims'))).claims.map((h: any) => h.claim).sort(),
+      [inSession.claim, withoutSession.claim].sort(),
+    );
+
+    const pinged = await ok(post(b, `sessions/${session.id}/ping`));
+    assert.ok(pinged.lastPing >= session.lastPing);
+    await ok(call(b, 'DELETE', `sessions/${session.id}`));
+    await refused(post(b, `sessions/${session.id}/ping`), 404, 'not_found', 'unknown-session');
+    assert.deepEqual(
+      (await ok(get(b, 'claims'))).claims.map((h: any) => h.claim),
+      [withoutSession.claim],
+      'ending the session stops holding its claim',
+    );
+    await ok(post(b, `claims/${withoutSession.claim}/deliver`, { text: 'done' }));
+    assert.deepEqual((await ok(get(b, 'claims'))).claims, [], 'a delivered claim is no longer held');
+    await ok(post(b, `claims/${inSession.claim}/release`));
+  });
+
   test('leaving', T, async () => {
     assert.ok((await ok(post(b, 'leave'))).entry);
     await until(

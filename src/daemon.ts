@@ -1,7 +1,7 @@
 // The daemon process: takes the data dir's lock, starts one SDK node on the data dir with the
-// handlers and acceptance functions of its config, and serves the control API on 127.0.0.1. Its
-// port goes into control.json and a new access token into control.token, readable only by the
-// operator's account.
+// handlers and acceptance functions of its config, holds the claims callers make through the
+// control API, and serves that API on 127.0.0.1. Its port goes into control.json and a new access
+// token into control.token, readable only by the operator's account.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -10,11 +10,14 @@ import { consoleLogger, createNode, type BitbreakNode, type Logger } from '@bitb
 import { controlApi } from './api.js';
 import { DEFAULT_CONTROL_PORT, DEFAULT_DATA_DIR, type DaemonConfig } from './config.js';
 import { writePrivateFile } from './files.js';
+import { Holds } from './holds.js';
 import { lockDataDir } from './lock.js';
 import { API_PREFIX, DAEMON_VERSION } from './version.js';
 
 export const CONTROL_FILE = 'control.json';
 export const TOKEN_FILE = 'control.token';
+/** How often the daemon looks at the claims it holds, to renew them or let them go. */
+const HOLD_TICK_MS = 1000;
 
 /** What control.json holds: how to reach the daemon. */
 export interface ControlInfo {
@@ -48,11 +51,16 @@ export async function startDaemon(config: DaemonConfig = {}): Promise<RunningDae
   const tokenFile = path.join(dataDir, TOKEN_FILE);
   const infoFile = path.join(dataDir, CONTROL_FILE);
   let node: BitbreakNode | undefined;
+  let holds: Holds | undefined;
+  let ticker: NodeJS.Timeout | undefined;
   let server: http.Server | undefined;
   const ending = new AbortController();
 
   const shutDown = async () => {
     try {
+      // Stop renewing held claims first: their leases lapse, and other members can claim the tasks.
+      clearInterval(ticker);
+      holds?.stop();
       ending.abort();
       if (server) {
         server.closeAllConnections();
@@ -70,7 +78,12 @@ export async function startDaemon(config: DaemonConfig = {}): Promise<RunningDae
     node = await createNode({ ...config.node, dataDir, logger });
     for (const w of config.workers ?? []) node.work(w);
     for (const j of config.judges ?? []) node.judgeWith(j);
-    server = http.createServer(controlApi({ node, logger, token, stopping: ending.signal }));
+    const h = (holds = new Holds(node, { ...config.claims, logger }));
+    ticker = setInterval(() => {
+      h.tick().catch((err) => logger.warn(`⚠️  renewing held claims failed: ${err.message}`));
+    }, HOLD_TICK_MS);
+    ticker.unref();
+    server = http.createServer(controlApi({ node, holds, logger, token, stopping: ending.signal }));
     const port = await new Promise<number>((resolve, reject) => {
       server!.once('error', reject);
       server!.listen(config.control?.port ?? DEFAULT_CONTROL_PORT, '127.0.0.1', () =>

@@ -11,6 +11,7 @@ import {
   type BitbreakNode,
   type EntryFilter,
   type FollowItem,
+  type HandlerResult,
   type Logger,
   type NamedFilter,
   type NeedsView,
@@ -20,6 +21,7 @@ import {
 } from '@bitbreak/sdk';
 import { DaemonError, errorAnswer } from './errors.js';
 import { writePrivateFile } from './files.js';
+import type { Holds } from './holds.js';
 import { API_PREFIX, DAEMON_VERSION } from './version.js';
 
 /** The largest request body the API reads: a block or a delivered file. */
@@ -36,6 +38,8 @@ const TASK_STATES = ['queued', 'claimed', 'delivered', 'failed', 'accepted', 're
 
 export interface ApiContext {
   node: BitbreakNode;
+  /** The claims the daemon holds for callers, and their sessions. */
+  holds: Holds;
   logger: Logger;
   /** The access token every request but the health check carries. */
   token: string;
@@ -215,7 +219,7 @@ function decodeNeedsCursor(cursor: string): Set<string> {
 // ---- routes ---------------------------------------------------------------------------------------
 
 function routes(ctx: ApiContext): Route[] {
-  const { node, stopping } = ctx;
+  const { node, holds, stopping } = ctx;
   const json = (v: unknown): Answer => ({ json: v });
   const entry = async (p: Promise<string>): Promise<Answer> => json({ entry: await p });
 
@@ -460,37 +464,52 @@ function routes(ctx: ApiContext): Route[] {
       },
     },
 
-    // ---- claims and verdicts ----
+    // ---- sessions, claims and verdicts ----
+    { method: 'POST', path: ['sessions'], handle: async () => json(holds.openSession()) },
+    { method: 'POST', path: ['sessions', ':id', 'ping'], handle: async (c) => json(holds.ping(c.params.id)) },
+    { method: 'DELETE', path: ['sessions', ':id'], handle: async (c) => json(holds.endSession(c.params.id)) },
+    { method: 'GET', path: ['claims'], handle: async () => json({ claims: holds.list() }) },
     {
       method: 'POST',
       path: ['claims'],
       handle: async (c) => {
         const b = await c.json();
-        const claim = await node.claim(b.task, { leaseMs: msField(b, 'leaseMs') });
+        const session = optionalString(b, 'session') ?? null;
+        if (session !== null) holds.ping(session);
+        const leaseMs = msField(b, 'leaseMs');
+        const claim = await node.claim(b.task, { leaseMs });
         const task = await mustTask(b.task);
+        const held = holds.hold({ claim, task: task.id, workerType: task.workerType, leaseMs, session });
         let inputs: Awaited<ReturnType<typeof inputsOf>>;
         try {
           inputs = await inputsOf(task);
         } catch (err) {
           // Without its inputs the caller can't do the task: give it back without using the attempt.
+          holds.drop(claim);
           await node.release(claim).catch(() => {});
           throw err;
         }
-        return json({ claim, task, inputs });
+        return json({ claim, task, inputs, held: holds.get(claim) ?? held });
       },
     },
     {
       method: 'POST',
       path: ['claims', ':claim', 'renew'],
-      handle: async (c) => entry(node.renew(c.params.claim, { leaseMs: msField(await c.json(), 'leaseMs') })),
+      handle: async (c) => {
+        const leaseMs = msField(await c.json(), 'leaseMs');
+        const renewal = await node.renew(c.params.claim, { leaseMs });
+        holds.renewed(c.params.claim, leaseMs);
+        return json({ entry: renewal });
+      },
     },
     {
       method: 'POST',
       path: ['claims', ':claim', 'deliver'],
       handle: async (c) => {
+        let output: HandlerResult;
         if (c.contentType === 'application/json') {
           const b = await c.json();
-          const output = {
+          output = {
             output: b.text,
             contentType: b.contentType,
             model: b.model,
@@ -498,23 +517,35 @@ function routes(ctx: ApiContext): Route[] {
             finishReason: b.finishReason,
             usage: b.usage,
           };
-          return json({ delivery: await node.deliver(c.params.claim, output) });
-        }
-        const bytes = new Uint8Array(await c.bytes());
-        return json({
-          delivery: await node.deliver(c.params.claim, {
-            output: bytes,
+        } else {
+          output = {
+            output: new Uint8Array(await c.bytes()),
             contentType: c.contentType || 'application/octet-stream',
-          }),
-        });
+          };
+        }
+        const delivery = await node.deliver(c.params.claim, output);
+        holds.drop(c.params.claim);
+        return json({ delivery });
       },
     },
     {
       method: 'POST',
       path: ['claims', ':claim', 'fail'],
-      handle: async (c) => entry(node.fail(c.params.claim, (await c.json()).reason)),
+      handle: async (c) => {
+        const failure = await node.fail(c.params.claim, (await c.json()).reason);
+        holds.drop(c.params.claim);
+        return json({ entry: failure });
+      },
     },
-    { method: 'POST', path: ['claims', ':claim', 'release'], handle: async (c) => entry(node.release(c.params.claim)) },
+    {
+      method: 'POST',
+      path: ['claims', ':claim', 'release'],
+      handle: async (c) => {
+        const release = await node.release(c.params.claim);
+        holds.drop(c.params.claim);
+        return json({ entry: release });
+      },
+    },
     {
       method: 'POST',
       path: ['deliveries', ':delivery', 'judge'],

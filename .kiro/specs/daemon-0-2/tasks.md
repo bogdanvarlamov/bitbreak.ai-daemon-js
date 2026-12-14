@@ -23,11 +23,11 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
   - [x] 3.5 Map SDK errors to the design's error answers and statuses. _Requirements: 3.3_
   - [x] 3.6 Rewrite `openapi.yaml` for every route, input, output and error. _Requirements: 3.5_
 
-- [ ] 4. Held claims and sessions
-  - [ ] 4.1 Hold every claim made through the API: renew every third of the lease, stop at the hold limit (also per worker type) or when the claim ends, and then let the lease lapse. _Requirements: 4.1, 4.3, 4.4_
-  - [ ] 4.2 Keep sessions with pings and a time to live, and stop renewing a session's claims after its last ping. _Requirements: 4.2, 4.4_
-  - [ ] 4.3 List held claims with their sessions and the time their renewals stop. _Requirements: 4.5_
-  - [ ] 4.4 Unit tests for hold timing and session expiry with a fake clock. _Requirements: 4.1, 4.2, 4.3_
+- [x] 4. Held claims and sessions
+  - [x] 4.1 Hold every claim made through the API: renew every third of the lease, stop at the hold limit (also per worker type) or when the claim ends, and then let the lease lapse. _Requirements: 4.1, 4.3, 4.4_
+  - [x] 4.2 Keep sessions with pings and a time to live, and stop renewing a session's claims after its last ping. _Requirements: 4.2, 4.4_
+  - [x] 4.3 List held claims with their sessions and the time their renewals stop. _Requirements: 4.5_
+  - [x] 4.4 Unit tests for hold timing and session expiry with a fake clock. _Requirements: 4.1, 4.2, 4.3_
 
 - [ ] 5. Daemon Client
   - [ ] 5.1 Write one typed method per route, finding the daemon from a data dir, and raise typed errors with code and rule. _Requirements: 7.1, 7.3_
