@@ -466,6 +466,12 @@ npm install ./vendor/bitbreak-sdk-0.2.0.tgz
 
 Installing the tarball by its path records its new integrity in `package-lock.json`. Once the SDK is published, the dependency becomes `"@bitbreak/sdk": "^0.2.0"` again and `vendor/` goes away.
 
+## Release
+
+Versions are set by hand, with no automatic bumps. A release commit sets the version in `package.json` and adds the version's entry to [`CHANGELOG.md`](CHANGELOG.md). On every push to `main`, the release workflow builds, tests and checks licenses, then stages the committed version on npm with provenance if npm doesn't have it yet (`scripts/stage-publish.mjs`). A maintainer approves it with 2FA on npmjs.com, then runs the workflow again to tag it. A change that breaks compatibility moves the SDK, the daemon and the MCP server to the next minor version together.
+
+The first 0.2 release needs SDK 0.2.0 on npm, and the dependency back on `^0.2.0` (see [Develop](#develop)): a package that depends on a file in `vendor/` can't be installed from npm.
+
 ## License
 
 [MIT](LICENSE)

@@ -1,9 +1,10 @@
 name: Release
 
-# On main: open or update the "Version packages" pull request from pending changesets. When that
-# pull request is merged, stage the new versions on npm with provenance (scripts/stage-publish.mjs).
-# A maintainer approves them with 2FA on npmjs.com (Staged Packages tab) before they go live.
-# After approving, run this workflow again (Run workflow, dry_run off) to create the git tags.
+# Versions are set by hand: a release commit sets the version in package.json and adds the version's
+# entry to CHANGELOG.md. On main, this workflow stages the committed version on npm with provenance
+# when npm doesn't have it yet (scripts/stage-publish.mjs), without changing the version. A
+# maintainer approves it with 2FA on npmjs.com (Staged Packages tab) before it goes live. After
+# approving, run this workflow again (Run workflow, dry_run off) to create the git tag.
 # Needs the NPM_TOKEN secret: a granular token with stage-only write access to @bitbreak.
 on:
   push:
@@ -21,8 +22,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: write # git tags
       id-token: write # npm provenance
     steps:
       - uses: actions/checkout@v7
@@ -40,20 +40,13 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run
         run: |
           npm pack --dry-run
-          npx changeset status
           node scripts/stage-publish.mjs --dry-run
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Version pull request or stage
+      - name: Stage the committed version, or tag an approved one
         if: github.event_name == 'push' || !inputs.dry_run
-        uses: changesets/action@v1
-        with:
-          publish: node scripts/stage-publish.mjs
-          title: Version packages
-          commit: 'chore: version packages'
+        run: node scripts/stage-publish.mjs
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: 'true'

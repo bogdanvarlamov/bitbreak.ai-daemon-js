@@ -1,6 +1,7 @@
 // Stages every package version that is not on npm yet, for a maintainer to approve with 2FA.
-// Runs as the release workflow's publish command in place of `changeset publish`, because the
-// NPM_TOKEN is stage-only: it can run `npm stage publish` but not `npm publish`.
+// Versions are set by hand and committed; this script publishes the committed version as it is, and
+// never changes it. The release workflow runs it on every push to main. It stages instead of
+// publishing because the NPM_TOKEN is stage-only: it can run `npm stage publish` but not `npm publish`.
 //   node scripts/stage-publish.mjs            stage, and tag versions that have been approved
 //   node scripts/stage-publish.mjs --dry-run  show what it would do; no staging, no tags
 //

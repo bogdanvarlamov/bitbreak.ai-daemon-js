@@ -48,7 +48,6 @@
     "@bitbreak/sdk": "file:vendor/bitbreak-sdk-0.2.0.tgz"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.1.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.4",
     "eslint": "^10.16.0",
