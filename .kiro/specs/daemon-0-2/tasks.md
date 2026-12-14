@@ -47,6 +47,6 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
 
 - [ ] 9. Documentation and release
   - [ ] 9.1 Rewrite the README: why a daemon, the control API, the CLI, configuration, and founding and joining a colony from the CLI. Update or remove the two examples to match. _Requirements: 3.5, 6.1_
-  - [ ] 9.2 Add a changeset for the breaking 0.2.0 release that states the 0.2 version line rule. _Requirements: 8.1, 8.2_
+  - [ ] 9.2 Prepare the 0.2.0 release by hand, with no automatic version bumps: keep the version at 0.2.0, as task 1.1 sets it, and write the 0.2.0 entry in a new `CHANGELOG.md`, stating the 0.2 version line rule. Remove the changesets versioning: the `.changeset` directory with its pending 0.1 changesets, the `@changesets/cli` dependency and the changesets steps in the release workflow. Have the release workflow publish the committed version without bumping it, staged for 2FA approval by `scripts/stage-publish.mjs`. _Requirements: 8.1, 8.2_
 
 - [ ] 10. Checkpoint: build, lint, every test and the license check pass on Node 24.
