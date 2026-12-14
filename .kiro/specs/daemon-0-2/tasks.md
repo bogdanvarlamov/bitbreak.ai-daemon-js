@@ -39,7 +39,7 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
   - [x] 6.3 Write and read details files with owner-only permissions for found, invite and open. _Requirements: 2.6, 6.4_
   - [x] 6.4 Let `claim`, `deliver`, `fail` and `release` work across separate commands through held claims. _Requirements: 6.7_
 
-- [ ] 7. Checkpoint: build, lint and every unit test pass.
+- [x] 7. Checkpoint: build, lint and every unit test pass.
 
 - [ ] 8. End-to-end verification
   - [ ] 8.1 Run three daemons on loopback: found through the CLI with two founding members, put a charter in force, invite and admit a third member, and run tasks through the API and the CLI, including a claim and a delivery made by separate commands. _Requirements: 9.1_
