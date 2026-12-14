@@ -10,10 +10,10 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
   - [x] 1.1 Set the version to 0.2.0, depend on `@bitbreak/sdk` `^0.2.0` (a local build until it is published), and remove the 0.1 routes, commands, inbox and join directories, and their tests. _Requirements: 8.1_
   - [x] 1.2 Rework the config module and environment variables to the design's shape, with environment variables taking precedence. _Requirements: 1.2, 1.3_
 
-- [ ] 2. Process and access
-  - [ ] 2.1 Start one SDK node on the data dir, with or without a colony, run the configured handlers and acceptance functions, and stop cleanly. _Requirements: 1.1, 1.3, 1.5_
-  - [ ] 2.2 Add the data dir lock with the holder's process id, taking over a lock left by a dead process. _Requirements: 1.4_
-  - [ ] 2.3 Keep 0.1's loopback server, `control.json` and owner-only `control.token`; add the Host header check and the unprefixed health check with versions. _Requirements: 2.1, 2.2, 2.3, 2.4_
+- [x] 2. Process and access
+  - [x] 2.1 Start one SDK node on the data dir, with or without a colony, run the configured handlers and acceptance functions, and stop cleanly. _Requirements: 1.1, 1.3, 1.5_
+  - [x] 2.2 Add the data dir lock with the holder's process id, taking over a lock left by a dead process. _Requirements: 1.4_
+  - [x] 2.3 Keep 0.1's loopback server, `control.json` and owner-only `control.token`; add the Host header check and the unprefixed health check with versions. _Requirements: 2.1, 2.2, 2.3, 2.4_
 
 - [ ] 3. Control API routes
   - [ ] 3.1 Add the colony routes: key, status, ontology, found, open and colony, with details returned or written to a details file. _Requirements: 2.5, 2.6, 3.1, 3.2_
