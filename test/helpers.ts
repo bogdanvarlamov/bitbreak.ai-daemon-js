@@ -1,7 +1,11 @@
-// Test helpers: temporary directories, quiet loggers, fast loopback daemons, and waiting.
+// Test helpers: temporary directories, quiet loggers, fast loopback daemons, control API requests,
+// the built CLI in a process of its own, and waiting.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Logger } from '@bitbreak/sdk';
 import type { DaemonConfig } from '../src/index.js';
 
@@ -85,6 +89,97 @@ export async function ok(p: Promise<Reply>): Promise<any> {
   const r = await p;
   if (r.status !== 200) throw new Error(`expected 200, got ${r.status}: ${r.bytes.toString('utf8')}`);
   return r.body;
+}
+
+/** Assert that a request is refused with this status, code and, when given, rule. */
+export async function refused(p: Promise<Reply>, status: number, code: string, rule?: string) {
+  const r = await p;
+  assert.equal(r.status, status, r.bytes.toString('utf8'));
+  assert.equal(r.body.error.code, code, r.body.error.message);
+  if (rule !== undefined) assert.equal(r.body.error.rule, rule, r.body.error.message);
+  assert.equal(typeof r.body.error.message, 'string');
+}
+
+/** Assert that only this user can read a file: mode 600, or on Windows an ACL without inherited entries or other users. */
+export function assertPrivate(file: string) {
+  if (process.platform === 'win32') {
+    const acl = spawnSync('icacls', [file], { encoding: 'utf8' }).stdout;
+    assert.doesNotMatch(acl, /\(I\)/, `${file} still inherits permissions`);
+    assert.doesNotMatch(acl, /Everyone|BUILTIN\\Users/);
+  } else {
+    assert.equal(fs.statSync(file).mode & 0o077, 0);
+  }
+}
+
+/** The built CLI. npm test builds it before it runs the tests. */
+export const CLI = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+
+/**
+ * Start the built CLI on a data dir, in a process of its own. The daemons of a test run in the
+ * test's process, so the CLI must never run synchronously: that would block them.
+ */
+export function spawnCli(dataDir: string, args: string[]): ChildProcessWithoutNullStreams {
+  return spawn(process.execPath, [CLI, ...args, '--data-dir', dataDir], { windowsHide: true });
+}
+
+export interface CliRun {
+  /** The exit code; null when the command was killed. */
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Run a CLI command to its end, with `input` on its stdin. It is killed after `timeoutMs`. */
+export function cli(
+  dataDir: string,
+  args: string[],
+  { input = '', timeoutMs = 60000 }: { input?: string; timeoutMs?: number } = {},
+): Promise<CliRun> {
+  return new Promise((resolve, reject) => {
+    const child = spawnCli(dataDir, args);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (s: string) => (stdout += s));
+    child.stderr.setEncoding('utf8').on('data', (s: string) => (stderr += s));
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.on('error', reject);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+    child.stdin.end(input);
+  });
+}
+
+/** Run a CLI command with --json that must exit with 0, and parse what it printed. */
+export async function cliJson(dataDir: string, args: string[], opts?: { input?: string }): Promise<any> {
+  const r = await cli(dataDir, [...args, '--json'], opts);
+  assert.equal(r.code, 0, `bitbreak ${args.join(' ')} exited with ${r.code}: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+}
+
+/**
+ * Run a CLI command with --json that must exit with 1, print nothing to stdout, and print an error
+ * answer with this code and, when given, rule to stderr. Returns the error.
+ */
+export async function cliError(
+  dataDir: string,
+  args: string[],
+  code: string,
+  rule?: string,
+  opts?: { input?: string },
+): Promise<{ code: string; rule: string | null; message: string }> {
+  const r = await cli(dataDir, [...args, '--json'], opts);
+  const what = `bitbreak ${args.join(' ')}`;
+  assert.equal(r.code, 1, `${what} exited with ${r.code}: ${r.stdout}${r.stderr}`);
+  assert.equal(r.stdout, '', `${what} printed to stdout`);
+  const line = r.stderr.split(/\r?\n/).find((l) => l.startsWith('{"error"'));
+  assert.ok(line, `${what} printed no error answer: ${r.stderr}`);
+  const { error } = JSON.parse(line);
+  assert.equal(error.code, code, `${what}: ${error.message}`);
+  if (rule !== undefined) assert.equal(error.rule, rule, `${what}: ${error.message}`);
+  assert.equal(typeof error.message, 'string');
+  return error;
 }
 
 export async function until<T>(

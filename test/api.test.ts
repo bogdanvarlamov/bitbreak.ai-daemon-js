@@ -2,37 +2,18 @@
 // details files, invitations and joining, documents, tasks with text and binary results, plans,
 // records, blocks, what needs a member, following with long polls, and error answers.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startDaemon, type RunningDaemon } from '../src/index.js';
-import { call, ok, testConfig, tmpDir, until, type Reply } from './helpers.js';
+import { assertPrivate, call, ok, refused, testConfig, tmpDir, until } from './helpers.js';
 
 const T = { timeout: 120000 };
 
 const get = (d: RunningDaemon, route: string, query?: Record<string, string | number | undefined>) =>
   call(d, 'GET', route, { query });
 const post = (d: RunningDaemon, route: string, json: unknown = {}) => call(d, 'POST', route, { json });
-
-async function refused(p: Promise<Reply>, status: number, code: string, rule?: string) {
-  const r = await p;
-  assert.equal(r.status, status, r.bytes.toString('utf8'));
-  assert.equal(r.body.error.code, code, r.body.error.message);
-  if (rule !== undefined) assert.equal(r.body.error.rule, rule, r.body.error.message);
-  assert.equal(typeof r.body.error.message, 'string');
-}
-
-function assertPrivate(file: string) {
-  if (process.platform === 'win32') {
-    const acl = spawnSync('icacls', [file], { encoding: 'utf8' }).stdout;
-    assert.doesNotMatch(acl, /\(I\)/, `${file} still inherits permissions`);
-    assert.doesNotMatch(acl, /Everyone|BUILTIN\\Users/);
-  } else {
-    assert.equal(fs.statSync(file).mode & 0o077, 0);
-  }
-}
 
 /** A valid CIDv1 (raw, sha2-256) of bytes nobody stored: 'b' and the base32 of 0x01 0x55 0x12 0x20 <digest>. */
 function unknownCid(): string {
