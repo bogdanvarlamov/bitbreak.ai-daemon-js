@@ -22,6 +22,19 @@ import { testConfig, tmpDir, until } from './helpers.js';
 
 const T = { timeout: 90000 };
 
+/** Every route openapi.yaml documents, as [method, path], with each path parameter as `x`. */
+function documentedRoutes(): Array<[string, string]> {
+  const routes: Array<[string, string]> = [];
+  let route: string | null = null;
+  for (const line of fs.readFileSync(new URL('../openapi.yaml', import.meta.url), 'utf8').split(/\r?\n/)) {
+    const p = /^ {2}(\/\S*):\s*$/.exec(line);
+    if (p) route = p[1].replace(/\{[^}]+\}/g, 'x');
+    const m = /^ {4}(get|post|put|patch|delete):/.exec(line);
+    if (m && route) routes.push([m[1].toUpperCase(), route]);
+  }
+  return routes;
+}
+
 describe('the daemon process', () => {
   test(
     "runs one node, with its config's handlers and acceptance functions, before and after it holds a colony",
@@ -101,17 +114,21 @@ describe('access to the control API', () => {
     await d?.stop();
   });
 
-  /** A GET with exactly these headers; Node sends Host 127.0.0.1:<port> unless one is given. */
-  const get = (route: string, headers: Record<string, string> = {}) =>
+  /**
+   * A request with exactly these headers; Node sends Host 127.0.0.1:<port> unless one is given. A
+   * POST carries a body that isn't JSON, so that a route that reads its body acts on nothing.
+   */
+  const send = (method: string, route: string, headers: Record<string, string> = {}) =>
     new Promise<{ status: number; body: any }>((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port: d.port, path: route, headers }, (res) => {
+      const req = http.request({ host: '127.0.0.1', port: d.port, method, path: route, headers }, (res) => {
         let s = '';
         res.on('data', (c) => (s += c));
         res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(s) }));
       });
       req.on('error', reject);
-      req.end();
+      req.end(method === 'POST' ? '{' : undefined);
     });
+  const get = (route: string, headers: Record<string, string> = {}) => send('GET', route, headers);
   const auth = () => ({ authorization: `Bearer ${d.token}` });
 
   test('the health check reports the versions without the token', async () => {
@@ -149,6 +166,29 @@ describe('access to the control API', () => {
       assert.equal(r.body.error.rule, 'foreign-host');
     }
     assert.equal((await get('/health', { host: `localhost:${d.port}` })).status, 200);
+  });
+
+  test('every route openapi.yaml documents refuses a request without the token, with a wrong one, or for another host', async () => {
+    const routes = documentedRoutes();
+    assert.ok(routes.length >= 40, `openapi.yaml documents ${routes.length} routes`);
+    const wrongToken = { authorization: `Bearer ${'0'.repeat(d.token.length)}` };
+    for (const [method, route] of routes) {
+      const what = `${method} ${route}`;
+      const foreign = await send(method, route, { host: `evil.example:${d.port}`, ...auth() });
+      assert.deepEqual([foreign.status, foreign.body.error.rule], [403, 'foreign-host'], what);
+      if (route === '/health') continue;
+      const none = await send(method, route);
+      assert.deepEqual([none.status, none.body.error.rule], [401, 'missing-token'], what);
+      const wrong = await send(method, route, wrongToken);
+      assert.deepEqual([wrong.status, wrong.body.error.rule], [401, 'wrong-token'], what);
+    }
+    assert.equal((await d.node.status()).colony, null, 'the refused requests founded and opened nothing');
+    assert.deepEqual((await get('/v0.2/claims', auth())).body, { claims: [] }, 'and claimed nothing');
+    // With the token, each documented route is one the daemon has: what refused the requests was the access check.
+    for (const [method, route] of routes) {
+      const r = await send(method, route, auth());
+      assert.notEqual(r.body?.error?.rule, 'unknown-route', `${method} ${route} is a route`);
+    }
   });
 
   test('control.json holds the port, and control.token is private to this user', () => {

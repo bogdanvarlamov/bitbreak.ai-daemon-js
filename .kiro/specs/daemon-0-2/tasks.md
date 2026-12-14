@@ -41,9 +41,9 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
 
 - [x] 7. Checkpoint: build, lint and every unit test pass.
 
-- [ ] 8. End-to-end verification
+- [x] 8. End-to-end verification
   - [x] 8.1 Run three daemons on loopback: found through the CLI with two founding members, put a charter in force, invite and admit a third member, and run tasks through the API and the CLI, including a claim and a delivery made by separate commands. _Requirements: 9.1_
-  - [ ] 8.2 Test refusals without a token or with a foreign Host header, error codes and statuses, held claims with and without sessions, following with late entries, details files' permissions, and the version check. _Requirements: 9.2_
+  - [x] 8.2 Test refusals without a token or with a foreign Host header, error codes and statuses, held claims with and without sessions, following with late entries, details files' permissions, and the version check. _Requirements: 9.2_
 
 - [ ] 9. Documentation and release
   - [ ] 9.1 Rewrite the README: why a daemon, the control API, the CLI, configuration, and founding and joining a colony from the CLI. Update or remove the two examples to match. _Requirements: 3.5, 6.1_
