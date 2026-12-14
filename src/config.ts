@@ -1,144 +1,129 @@
-// Daemon configuration: a config module, environment variables, or both.
+// Daemon configuration: an optional config module and BITBREAK_* environment variables. Where both
+// set something, the environment variable wins. A colony's network key and password never come
+// from here: found and open write them into the data dir.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { AcceptFn, NodeOptions, WorkOptions } from '@bitbreak/sdk';
+import type { JudgeWithOptions, NetworkOptions, NodeOptions, Trust, WorkOptions } from '@bitbreak/sdk';
 
-export interface DaemonConfig {
-  node: NodeOptions;
-  /** Handlers this daemon runs, as with node.work(). */
-  workers?: WorkOptions[];
-  /** Review delegated results (delivery.confirm_by) of these types, as with node.review(). */
-  reviewers?: Array<{ type: string; accept: AcceptFn }>;
-  /** Process every *.json dropped here: a task, a plan, a grant, or a working-group command. */
-  inboxDir?: string;
-  /** Join a working group from every invite file dropped here. */
-  joinDir?: string;
-  control?: {
-    /** Control API port on 127.0.0.1. 0 picks a free port. Defaults to 4011. */
-    port?: number;
-  };
-  /** Claims made through the control API (MCP agents). */
-  claims?: {
-    /** Stop renewing a claim after this long. Defaults to 3600000 (60 minutes). */
-    maxHoldMs?: number;
-    /** Per worker type overrides of maxHoldMs. */
-    maxHoldMsByType?: Record<string, number>;
-    /** A session that has not pinged for this long stops renewing its claims. Defaults to 30000. */
-    sessionTtlMs?: number;
-  };
+/** The data dir when neither the config, the environment nor --data-dir names one. */
+export const DEFAULT_DATA_DIR = './bitbreak-data';
+/** The control API's port when nothing names one. */
+export const DEFAULT_CONTROL_PORT = 4011;
+
+export interface ClaimsConfig {
+  /** How long the daemon renews a claim made through the control API. Defaults to 3600000 (60 minutes). */
+  holdMs?: number;
+  /** holdMs for the tasks of these worker types. */
+  holdMsByType?: Record<string, number>;
+  /** How long a session lasts after its last ping. Defaults to 30000. */
+  sessionTtlMs?: number;
 }
 
-/** Identity helper for typed config files. */
+export interface DaemonConfig {
+  /** The node's options, as createNode() takes them. The data dir defaults to ./bitbreak-data. */
+  node?: Partial<NodeOptions>;
+  /** Worker types the node serves with handlers, each as node.work() takes it. */
+  workers?: WorkOptions[];
+  /** Acceptance functions the node judges deliveries with, each as node.judgeWith() takes it. */
+  judges?: JudgeWithOptions[];
+  control?: {
+    /** The control API's port on 127.0.0.1. 0 picks a free port. Defaults to 4011. */
+    port?: number;
+  };
+  claims?: ClaimsConfig;
+  /** Log debug lines too, when the node has no logger of its own. */
+  verbose?: boolean;
+}
+
+/** Identity helper for typed config modules. */
 export function defineConfig(config: DaemonConfig | (() => DaemonConfig | Promise<DaemonConfig>)) {
   return config;
 }
 
-const list = (v: string | undefined) =>
-  (v || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-const int = (v: string | undefined) => {
-  if (v === undefined || v === '') return undefined;
-  const n = parseInt(v, 10);
-  if (!Number.isFinite(n)) throw new Error(`"${v}" is not a number`);
-  return n;
-};
-
-/** Map BITBREAK_* environment variables onto daemon config. The table in the package README lists them. */
-export type EnvConfig = Omit<Partial<DaemonConfig>, 'node'> & { node: Partial<NodeOptions> };
-
-export function configFromEnv(env: NodeJS.ProcessEnv = process.env): EnvConfig {
-  const get = (name: string) => env[`BITBREAK_${name}`];
-  const node: Partial<NodeOptions> = {};
-  const set = <K extends keyof NodeOptions>(k: K, v: NodeOptions[K] | undefined) => {
-    if (v !== undefined && v !== '') node[k] = v;
+/** The config the BITBREAK_* environment variables set. The package README lists them. */
+export function configFromEnv(env: NodeJS.ProcessEnv = process.env): DaemonConfig {
+  const get = (name: string) => {
+    const v = env[`BITBREAK_${name}`]?.trim();
+    return v === undefined || v === '' ? undefined : v;
   };
-  set('group', get('GROUP'));
-  set('dataDir', get('DATA_DIR'));
-  set('dbAddress', get('DB_ADDRESS'));
-  set('requesterId', get('REQUESTER_ID'));
-  set('leaseMs', int(get('LEASE_MS')));
-  set('heartbeatMs', int(get('HEARTBEAT_MS')));
-  set('scanMs', int(get('SCAN_MS')));
-  set('maxAttempts', int(get('MAX_ATTEMPTS')));
-  set('inlineMaxBytes', int(get('INLINE_MAX_BYTES')));
-  set('maxOutputBytes', int(get('MAX_OUTPUT_BYTES')));
-  set('outputDir', get('OUTPUT_DIR'));
-  set('syncWaitMs', int(get('SYNC_WAIT_MS')));
-  if (get('VERBOSE') === '1') node.verbose = true;
+  const int = (name: string) => {
+    const v = get(name);
+    if (v === undefined) return undefined;
+    if (!/^\d+$/.test(v)) throw new Error(`BITBREAK_${name} must be a whole number, got "${v}"`);
+    return Number(v);
+  };
+  const flag = (name: string) => {
+    const v = get(name)?.toLowerCase();
+    if (v === undefined) return undefined;
+    if (['1', 'true', 'yes', 'on'].includes(v)) return true;
+    if (['0', 'false', 'no', 'off'].includes(v)) return false;
+    throw new Error(`BITBREAK_${name} must be 1 or 0, got "${v}"`);
+  };
+  const list = (name: string) =>
+    get(name)
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
 
-  const network: NonNullable<NodeOptions['network']> = {};
-  if (get('NETWORK')) network.mode = get('NETWORK') as 'public' | 'private';
-  if (get('SWARM_KEY')) network.swarmKey = get('SWARM_KEY');
-  if (get('BOOTSTRAP')) network.bootstrap = list(get('BOOTSTRAP'));
-  if (get('MDNS') !== undefined) network.mdns = get('MDNS') !== '0';
-  const tcp = int(get('TCP_PORT'));
-  if (tcp !== undefined) network.tcpPort = tcp;
-  const ws = int(get('WS_PORT'));
-  if (ws !== undefined) network.wsPort = ws;
-  const rdv = int(get('RENDEZVOUS_MS'));
-  if (rdv !== undefined) network.rendezvousMs = rdv;
+  const out: DaemonConfig = {};
+  const node: Partial<NodeOptions> = {};
+  const dataDir = get('DATA_DIR');
+  if (dataDir !== undefined) node.dataDir = dataDir;
+  const network: NetworkOptions = {};
+  const tcpPort = int('TCP_PORT');
+  if (tcpPort !== undefined) network.tcpPort = tcpPort;
+  const wsPort = int('WS_PORT');
+  if (wsPort !== undefined) network.wsPort = wsPort;
+  const mdns = flag('MDNS');
+  if (mdns !== undefined) network.mdns = mdns;
+  const bootstrap = list('BOOTSTRAP');
+  if (bootstrap !== undefined) network.bootstrap = bootstrap;
   if (Object.keys(network).length) node.network = network;
+  const trust = get('TRUST');
+  if (trust !== undefined) node.trust = (trust === 'members' ? 'members' : { members: list('TRUST')! }) as Trust;
+  if (Object.keys(node).length) out.node = node;
 
-  const pw = get('ENCRYPTION_PASSWORD');
-  if (pw) node.encryption = { password: pw };
-  const wa = get('WRITE_ACCESS');
-  const admins = get('ADMINS');
-  if (wa || admins)
-    node.writeAccess = {
-      ...(wa ? { mode: wa.trim().toLowerCase() as 'admin' | 'open' } : {}),
-      ...(admins ? { admins: list(admins) } : {}),
-    };
-  const trust = get('TRUST_REQUESTERS');
-  if (trust) node.trust = { requesters: trust === 'any' || trust === 'admins' ? trust : list(trust) };
-  const channel = get('CHANNEL');
-  if (channel) {
-    node.channel = {
-      name: channel,
-      writeAccess: (get('CHANNEL_WRITE') as any) || undefined,
-      admins: list(get('CHANNEL_ADMINS')),
-      autoApply: get('AUTO_APPLY') !== '0',
-    };
-  }
-
-  const out: EnvConfig = { node };
-  if (get('INBOX_DIR')) out.inboxDir = get('INBOX_DIR');
-  if (get('JOIN_DIR')) out.joinDir = get('JOIN_DIR');
-  const port = int(get('CONTROL_PORT'));
+  const port = int('CONTROL_PORT');
   if (port !== undefined) out.control = { port };
-  const hold = int(get('MAX_HOLD_MS'));
-  if (hold !== undefined) out.claims = { maxHoldMs: hold };
+  const claims: ClaimsConfig = {};
+  const holdMs = int('HOLD_MS');
+  if (holdMs !== undefined) claims.holdMs = holdMs;
+  const sessionTtlMs = int('SESSION_TTL_MS');
+  if (sessionTtlMs !== undefined) claims.sessionTtlMs = sessionTtlMs;
+  if (Object.keys(claims).length) out.claims = claims;
+  const verbose = flag('VERBOSE');
+  if (verbose !== undefined) out.verbose = verbose;
   return out;
 }
 
-/** Load a config module. Its default export is a DaemonConfig or a function returning one. */
+/** Load a config module. Its default export is a config, or a function, sync or async, that returns one. */
 export async function loadConfigFile(file: string): Promise<DaemonConfig> {
   const abs = path.resolve(file);
   if (!fs.existsSync(abs)) throw new Error(`config file not found: ${abs}`);
   const mod = await import(pathToFileURL(abs).href);
   const exported = mod.default ?? mod.config;
-  if (!exported) throw new Error(`${abs} has no default export`);
-  const cfg = typeof exported === 'function' ? await exported() : exported;
-  if (!cfg || typeof cfg !== 'object' || !cfg.node) throw new Error(`${abs} must export an object with a "node" field`);
-  return cfg;
+  if (exported === undefined) throw new Error(`${abs} has no default export`);
+  const config = typeof exported === 'function' ? await exported() : exported;
+  if (typeof config !== 'object' || config === null || Array.isArray(config))
+    throw new Error(`${abs} must export a config object, or a function that returns one`);
+  return config;
 }
 
-/** Merge a config file with environment overrides. Environment variables win. */
-export function mergeConfig(file: Partial<DaemonConfig> | undefined, env: EnvConfig): DaemonConfig {
-  const node: NodeOptions = {
-    ...(file?.node || {}),
-    ...env.node,
-    network: { ...(file?.node?.network || {}), ...(env.node.network || {}) },
-    writeAccess: { ...(file?.node?.writeAccess || {}), ...(env.node.writeAccess || {}) },
-  } as NodeOptions;
-  if (!node.dataDir) node.dataDir = './bitbreak-data';
+/** Merge a config module's config with the environment's, which wins, and fill in the data dir. */
+export function mergeConfig(file: DaemonConfig = {}, env: DaemonConfig = {}): DaemonConfig {
+  const node: Partial<NodeOptions> = { ...file.node, ...env.node };
+  const network = { ...file.node?.network, ...env.node?.network };
+  if (Object.keys(network).length) node.network = network;
+  node.dataDir ??= DEFAULT_DATA_DIR;
+  const claims: ClaimsConfig = { ...file.claims, ...env.claims };
+  if (file.claims?.holdMsByType || env.claims?.holdMsByType)
+    claims.holdMsByType = { ...file.claims?.holdMsByType, ...env.claims?.holdMsByType };
   return {
     ...file,
-    ...Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'node')),
     node,
-    control: { ...(file?.control || {}), ...(env.control || {}) },
-    claims: { ...(file?.claims || {}), ...(env.claims || {}) },
-  } as DaemonConfig;
+    control: { ...file.control, ...env.control },
+    claims,
+    verbose: env.verbose ?? file.verbose,
+  };
 }

@@ -6,9 +6,9 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
 
 ## Tasks
 
-- [ ] 1. Prepare the 0.2.0 package
-  - [ ] 1.1 Set the version to 0.2.0, depend on `@bitbreak/sdk` `^0.2.0` (a local build until it is published), and remove the 0.1 routes, commands, inbox and join directories, and their tests. _Requirements: 8.1_
-  - [ ] 1.2 Rework the config module and environment variables to the design's shape, with environment variables taking precedence. _Requirements: 1.2, 1.3_
+- [x] 1. Prepare the 0.2.0 package
+  - [x] 1.1 Set the version to 0.2.0, depend on `@bitbreak/sdk` `^0.2.0` (a local build until it is published), and remove the 0.1 routes, commands, inbox and join directories, and their tests. _Requirements: 8.1_
+  - [x] 1.2 Rework the config module and environment variables to the design's shape, with environment variables taking precedence. _Requirements: 1.2, 1.3_
 
 - [ ] 2. Process and access
   - [ ] 2.1 Start one SDK node on the data dir, with or without a colony, run the configured handlers and acceptance functions, and stop cleanly. _Requirements: 1.1, 1.3, 1.5_

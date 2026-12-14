@@ -205,6 +205,26 @@ Both examples use the same homelab: a [Jellyfin](https://jellyfin.org) media ser
 - **[A daily summary of Jellyfin errors](examples/jellyfin-errors/README.md).** Every morning, a cron job on the media server posts yesterday's Jellyfin errors to the group. The model machine summarizes them and suggests fixes, and the cron job sends the summary to your phone with ntfy. This is the place to start: it sets up both machines, and explains what bitbreak adds over SSH or an exposed model API, in security, setup time and reuse.
 - **[Translate Jellyfin subtitles](examples/subtitle-translation/README.md).** A nightly job finds videos with English subtitles and none in your language. It posts each file as a plan of small translation tasks, which the model machine works through in parallel, and writes the translated `.srt` file next to the video. It builds on the first example's setup.
 
+## Develop
+
+```bash
+npm install
+npm run lint
+npm test
+```
+
+The daemon depends on any 0.2.x release of `@bitbreak/sdk`. Until SDK 0.2.0 is on npm, `package.json` points at a local build of it, `vendor/bitbreak-sdk-0.2.0.tgz`, packed from the `bitbreak-sdk-js` repository on its `v0.2.0` branch. To use a newer build, with `bitbreak-sdk-js` checked out next to this repository:
+
+```bash
+cd ../bitbreak-sdk-js
+npm run build
+npm pack -w packages/sdk --pack-destination ../bitbreak-daemon-js/vendor
+cd ../bitbreak-daemon-js
+npm install ./vendor/bitbreak-sdk-0.2.0.tgz
+```
+
+Installing the tarball by its path records its new integrity in `package-lock.json`. Once the SDK is published, the dependency becomes `"@bitbreak/sdk": "^0.2.0"` again and `vendor/` goes away.
+
 ## License
 
 [MIT](LICENSE)
