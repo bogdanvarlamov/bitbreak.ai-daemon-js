@@ -947,7 +947,7 @@ components:
             encrypted: { type: boolean }
         peers: { type: integer, description: "How many of the colony's nodes this node syncs the log with." }
         lastUpdate: { type: [integer, 'null'], description: 'When this node last received entries, by its clock.' }
-        entries: { type: integer, description: The entries the log holds, valid or not. }
+        entries: { type: integer, description: 'The entries the log holds, valid or not.' }
         invalid: { type: integer }
         addresses: { type: array, items: { type: string } }
     Ontology:
@@ -1154,8 +1154,7 @@ components:
           {
             type: array,
             items: { $ref: '#/components/schemas/Hash' },
-            description: The tasks it takes as inputs,
-            as posted.,
+            description: 'The tasks it takes as inputs, as posted.',
           }
         checks: { $ref: '#/components/schemas/Checks' }
         attempts: { type: integer }
@@ -1177,8 +1176,8 @@ components:
         replacedBy: { type: [string, 'null'] }
         withdrawnAt: { type: [string, 'null'] }
         ts: { type: integer }
-        settled: { type: boolean, description: Accepted, rejected or withdrawn. }
-        stuck: { type: boolean, description: Rejected, or failed with no attempts left. }
+        settled: { type: boolean, description: 'Accepted, rejected or withdrawn.' }
+        stuck: { type: boolean, description: 'Rejected, or failed with no attempts left.' }
     Result:
       type: object
       description: A delivery's result. `text` is null for binary output.
@@ -1212,7 +1211,7 @@ components:
         renewsUntil:
           type: integer
           description: When renewals stop, at the hold limit, or sooner when the session's time to live runs out first without a ping.
-        lastRenewal: { type: integer, description: The claim's last renewal, or the claim itself. }
+        lastRenewal: { type: integer, description: "The claim's last renewal, or the claim itself." }
     Claimed:
       type: object
       properties:
