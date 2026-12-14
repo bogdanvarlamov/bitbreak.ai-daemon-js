@@ -1,6 +1,6 @@
 // SRT parsing, and the `translation` task contract, shared by the worker and translate-subtitles.mjs.
 //
-// Payload:  { source_language: "English", target_language: "Spanish", lines: ["...", ...] }
+// Data:     { source_language: "English", target_language: "Spanish", lines: ["...", ...] }
 //           Each entry is one subtitle cue's text. A cue with several lines keeps its "\n".
 // Result:   a JSON array of strings, the translated cues, in the same order and the same count.
 
@@ -43,9 +43,9 @@ export const TRANSLATION_SYSTEM =
   'enough to read on screen. Keep every line number, and keep <br> where it appears. ' +
   'Reply with the translated lines only.';
 
-/** The user prompt for one `translation` task: numbered lines, with "<br>" for line breaks inside a cue. */
-export function translationPrompt(payload) {
-  const { lines, source_language: from, target_language: to } = payload;
+/** The user prompt for one `translation` task's data: numbered lines, with "<br>" for line breaks inside a cue. */
+export function translationPrompt(data) {
+  const { lines, source_language: from, target_language: to } = data;
   const numbered = lines.map((l, i) => `[${i + 1}] ${l.replace(/\n/g, ' <br> ')}`).join('\n');
   return (
     `Translate these ${lines.length} subtitle lines from ${from} to ${to}. ` +

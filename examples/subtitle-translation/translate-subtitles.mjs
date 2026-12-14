@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Find videos that have subtitles in SOURCE_LANG but none in TARGET_LANG, translate them through
-// the group, and write <video>.<TARGET_LANG>.srt next to each video, where Jellyfin finds it.
+// the colony, and write <video>.<TARGET_LANG>.srt next to each video, where Jellyfin finds it.
 // Runs from cron on the media server as the bitbreak user, from /opt/bitbreak.
 //
 //   MEDIA_DIRS         library folders to scan, separated by ":" as in PATH (required)
@@ -13,8 +13,9 @@
 //   NTFY_URL           where to send a summary, e.g. https://ntfy.sh/<your-topic> (optional)
 //   BITBREAK_DATA_DIR  the local daemon's data dir (default /var/lib/bitbreak)
 //
-// Each file becomes one plan, with one task per chunk. The model machine's worker translates
-// the chunks in parallel. A rerun picks up a plan that is still running instead of posting it again.
+// Each file becomes one plan, with one task per chunk. The model machine's worker translates the
+// chunks in parallel, and the media server's daemon accepts each translation that passes its task's
+// check. A rerun picks up a plan that is still running instead of posting it again.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +23,8 @@ import { DaemonClient, isMainModule } from '@bitbreak/daemon';
 import { chunk, formatSrt, parseSrt } from './subtitles.mjs';
 
 const VIDEO = new Set(['.mkv', '.mp4', '.m4v', '.avi', '.mov', '.webm', '.ts']);
+/** The longest a task wait waits before the daemon answers. */
+const MAX_WAIT_MS = 120_000;
 
 /** Videos under `dirs` that have a source subtitle file and no target one. */
 export function findWork(dirs, sourceLang, targetLang) {
@@ -44,29 +47,19 @@ export function findWork(dirs, sourceLang, targetLang) {
   return work.sort((a, b) => a.video.localeCompare(b.video));
 }
 
-/** Whether a task is accepted, will not be done, or is still going (as the CLI's exit codes). */
+/** Whether a task is accepted, will not be accepted, or is still going (as the CLI's exit codes). */
 function outcome(t) {
-  if (t.status === 'acknowledged') return 'accepted';
-  if (t.status === 'rejected') return 'gave-up';
-  if (t.status === 'failed' && t.max_attempts && (t.attempts ?? 0) >= t.max_attempts) return 'gave-up';
+  if (t.state === 'accepted') return 'accepted';
+  if (t.settled || t.stuck) return 'gave-up';
   return 'pending';
 }
 
-async function settle(client, id, deadline) {
-  // A plan's tasks appear in the log shortly after the plan is posted.
-  let t;
-  for (;;) {
-    try {
-      t = await client.task(id);
-      break;
-    } catch (e) {
-      if (e.status !== 404 || Date.now() > deadline) throw e;
-      await new Promise((r) => setTimeout(r, 500));
-    }
-  }
+/** Wait for a task to be accepted or to give up, until the deadline. */
+async function settle(client, task, deadline) {
+  let t = await client.task(task);
   while (outcome(t) === 'pending' && Date.now() < deadline) {
-    const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
-    t = await client.wait(id, { timeoutSeconds: Math.min(120, left), fromStatus: t.status });
+    const left = Math.max(1, deadline - Date.now());
+    t = await client.wait(t.id, { from: t.state, timeoutMs: Math.min(MAX_WAIT_MS, left) });
   }
   return t;
 }
@@ -75,59 +68,55 @@ async function settle(client, id, deadline) {
  * Translate one file. Returns "written", "pending" (not done in time), "failed", or "skipped" (it
  * failed in an earlier run). Edit the source file to try it again.
  */
-async function translateFile(client, job, opts, log) {
+async function translateFile(client, me, job, opts, log) {
   const srt = fs.readFileSync(job.source, 'utf8');
   const cues = parseSrt(srt);
   if (!cues.length) {
     log(`skipped ${job.source}: no subtitle cues found`);
     return 'skipped';
   }
-  // The plan id depends on the source file's path and contents, so an edited file is translated again.
+  // The plan's name depends on the source file's path and contents, so an edited file is translated again.
   const hash = crypto.createHash('sha256').update(job.source).update(srt).digest('hex').slice(0, 12);
-  const planId = `subs-${opts.targetLang}-${hash}`;
+  const name = `subs-${opts.targetLang}-${hash}`;
   const parts = chunk(cues, opts.chunkSize);
-  const ids = parts.map((_, i) => `${planId}-${i + 1}`);
+  // A task is named by its poster's key and its label, which is unique among the poster's tasks.
+  const labels = parts.map((_, i) => `${name}-${i + 1}`);
+  const tasks = labels.map((label) => `${me}/${label}`);
   const title = path.basename(job.video);
 
-  let exists = true;
-  try {
-    await client.plan(planId);
-  } catch (e) {
-    if (e.status !== 404) throw e;
-    exists = false;
-  }
-  if (!exists) {
+  const earlier = (await client.plans()).plans.find((p) => p.poster === me && p.name === name);
+  if (!earlier) {
     await client.postPlan({
-      plan_id: planId,
-      waves: [
-        parts.map((part, i) => ({
-          task_id: ids[i],
-          worker_type: 'translation',
-          instructions: `Subtitles of ${title}, part ${i + 1} of ${parts.length}, ${opts.sourceName} to ${opts.targetName}.`,
-          payload: {
-            source_language: opts.sourceName,
-            target_language: opts.targetName,
-            lines: part.map((c) => c.text),
-          },
-        })),
-      ],
+      name,
+      tasks: parts.map((part, i) => ({
+        label: labels[i],
+        worker_type: 'translation',
+        instructions: `Subtitles of ${title}, part ${i + 1} of ${parts.length}, ${opts.sourceName} to ${opts.targetName}.`,
+        data: {
+          source_language: opts.sourceName,
+          target_language: opts.targetName,
+          lines: part.map((c) => c.text),
+        },
+        // The worker replies with a JSON array of the translated lines.
+        checks: { json: true },
+      })),
     });
-    log(`posted ${title}: ${cues.length} cues in ${parts.length} tasks (plan ${planId})`);
+    // Every task of the plan is posted. Closing it lets every member see when it is complete.
+    await client.closePlan(name);
+    log(`posted ${title}: ${cues.length} cues in ${parts.length} tasks (plan ${name})`);
+  } else if (earlier.stuck.length) {
+    log(`skipped ${title}: it failed in an earlier run (plan ${name})`);
+    return 'skipped';
   } else {
-    const earlier = await Promise.all(ids.map((id) => client.task(id)));
-    if (earlier.some((t) => outcome(t) === 'gave-up')) {
-      log(`skipped ${title}: it failed in an earlier run (plan ${planId})`);
-      return 'skipped';
-    }
-    log(`waiting for ${title} (plan ${planId}, posted earlier)`);
+    log(`waiting for ${title} (plan ${name}, posted earlier)`);
   }
 
   const deadline = Date.now() + opts.waitSeconds * 1000;
   const states = [];
-  for (const id of ids) states.push(await settle(client, id, deadline));
-  if (states.some((t) => outcome(t) === 'gave-up')) {
-    const bad = states.filter((t) => outcome(t) === 'gave-up').map((t) => `${t.task_id}: ${t.error || t.status}`);
-    log(`failed ${title}: ${bad.join('; ')}`);
+  for (const task of tasks) states.push(await settle(client, task, deadline));
+  const gaveUp = states.filter((t) => outcome(t) === 'gave-up');
+  if (gaveUp.length) {
+    log(`failed ${title}: ${gaveUp.map((t) => `${t.label}: ${t.lastReason || t.state}`).join('; ')}`);
     return 'failed';
   }
   if (states.some((t) => outcome(t) === 'pending')) {
@@ -136,9 +125,9 @@ async function translateFile(client, job, opts, log) {
   }
 
   const texts = [];
-  for (const id of ids) {
-    const r = await client.result(id);
-    texts.push(...JSON.parse(r.text ?? Buffer.from(r.base64, 'base64').toString('utf8')));
+  for (const t of states) {
+    const r = await client.result(t.id);
+    texts.push(...JSON.parse(r.text ?? Buffer.from(r.data).toString('utf8')));
   }
   const tmp = `${job.target}.tmp`;
   fs.writeFileSync(tmp, formatSrt(cues, texts));
@@ -163,6 +152,7 @@ export async function main(env = process.env, log = console.log) {
   };
   const maxFiles = Number(env.MAX_FILES || 3);
   const client = new DaemonClient({ dataDir: env.BITBREAK_DATA_DIR || '/var/lib/bitbreak' });
+  const { key: me } = await client.key();
 
   const work = findWork(dirs, sourceLang, targetLang);
   log(`${work.length} video(s) with ${opts.sourceName} subtitles and none in ${opts.targetName}`);
@@ -170,7 +160,7 @@ export async function main(env = process.env, log = console.log) {
   const done = { written: [], pending: [], failed: [], skipped: [] };
   for (const job of work) {
     if (done.written.length + done.pending.length + done.failed.length >= maxFiles) break;
-    done[await translateFile(client, job, opts, log)].push(path.basename(job.video));
+    done[await translateFile(client, me, job, opts, log)].push(path.basename(job.video));
   }
 
   if (env.NTFY_URL && (done.written.length || done.failed.length)) {
