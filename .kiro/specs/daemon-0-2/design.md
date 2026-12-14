@@ -120,20 +120,20 @@ Every error answer is `{ "error": { "code", "rule", "message" } }`.
 | `bitbreak found <name> --details <file> [--private] [--password]` | Found a colony and write its details. `--password` prompts for the password. |
 | `bitbreak open <details file>` | Open a colony |
 | `bitbreak invite <key> --details <file>` | Invite a key and write the details to pass on |
-| `bitbreak join`, `bitbreak leave` | Join with this key's invitation; leave |
+| `bitbreak join [--name <name>]`, `bitbreak leave` | Join with this key's invitation, with the name others see; leave |
 | `bitbreak colony` | The colony's state, members and roles |
 | `bitbreak docs [kind]`, `bitbreak doc <version>` | Documents and versions; one version's text |
-| `bitbreak propose <kind> <file> [--replaces <version>]` | Propose a version |
+| `bitbreak propose <kind> <file or -> [--replaces <version>] [--reason done or dissolved]` | Propose a version. A closure names its reason. |
 | `bitbreak sign <version>`, `bitbreak decline <version> --reason <text>` | Decide on a version |
 | `bitbreak post <file or ->`, `bitbreak plan <file or ->` | Post a task or a plan |
 | `bitbreak plan add <name> <file or ->`, `bitbreak plan close <name>` | Add to and close a plan |
 | `bitbreak tasks [filters]`, `bitbreak task <task>` | List tasks; show one |
 | `bitbreak claim <task>` | Claim and hold the task for this member |
-| `bitbreak deliver <task> (--text <text> or --file <file>)` | Deliver on this member's held claim |
+| `bitbreak deliver <task> (--text <text> or --file <file> [--content-type <type>])` | Deliver on this member's held claim. A file's content type comes from its extension unless given. |
 | `bitbreak fail <task> --reason <text>`, `bitbreak release <task>` | End this member's held claim |
 | `bitbreak judge <task> (--accept or --send-back or --reject) [--note <text>]` | Judge the task's current delivery |
-| `bitbreak withdraw <task>` | Withdraw a task |
-| `bitbreak needs`, `bitbreak wait <task> [--timeout s]`, `bitbreak results <task> [--out file]`, `bitbreak follow [--filter name]` | Read and wait |
+| `bitbreak withdraw <task> [--reason <text>]` | Withdraw a task |
+| `bitbreak needs`, `bitbreak wait <task> [--timeout s]`, `bitbreak results <task> [--out file] [--delivery <id>]`, `bitbreak follow [--filter name]` | Read and wait. `--delivery` reads a delivery's result, so that a person can read it before judging. |
 | `bitbreak record <kind> <file or ->` | Write a record |
 | `bitbreak block put <file>`, `bitbreak block get <cid> [--out file]` | Store and fetch blocks |
 | `bitbreak mcp` | Run the MCP server, if installed |

@@ -33,11 +33,11 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
   - [x] 5.1 Write one typed method per route, finding the daemon from a data dir, and raise typed errors with code and rule. _Requirements: 7.1, 7.3_
   - [x] 5.2 Check the version line against the health check before the first request. _Requirements: 7.2, 8.2_
 
-- [ ] 6. The CLI
-  - [ ] 6.1 Implement every command in the design's table on the client, with `--data-dir`, `--json`, readable text and the exit codes. _Requirements: 6.1, 6.2, 6.5, 6.6_
-  - [ ] 6.2 Make `bitbreak key` work without a daemon, creating the key when the data dir has none. _Requirements: 6.3_
-  - [ ] 6.3 Write and read details files with owner-only permissions for found, invite and open. _Requirements: 2.6, 6.4_
-  - [ ] 6.4 Let `claim`, `deliver`, `fail` and `release` work across separate commands through held claims. _Requirements: 6.7_
+- [x] 6. The CLI
+  - [x] 6.1 Implement every command in the design's table on the client, with `--data-dir`, `--json`, readable text and the exit codes. _Requirements: 6.1, 6.2, 6.5, 6.6_
+  - [x] 6.2 Make `bitbreak key` work without a daemon, creating the key when the data dir has none. _Requirements: 6.3_
+  - [x] 6.3 Write and read details files with owner-only permissions for found, invite and open. _Requirements: 2.6, 6.4_
+  - [x] 6.4 Let `claim`, `deliver`, `fail` and `release` work across separate commands through held claims. _Requirements: 6.7_
 
 - [ ] 7. Checkpoint: build, lint and every unit test pass.
 
