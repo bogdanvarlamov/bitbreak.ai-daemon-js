@@ -12,10 +12,12 @@ import {
   type EntryFilter,
   type FollowItem,
   type HandlerResult,
+  type Hash,
   type Logger,
   type NamedFilter,
   type NeedsView,
   type Result,
+  type ResultRecord,
   type TaskQuery,
   type TaskView,
 } from '@bitbreak/sdk';
@@ -177,8 +179,23 @@ function safeContentType(ct: string): string {
 
 // ---- views the routes add ------------------------------------------------------------------------
 
+/** A result as JSON: the result route's answer for text output, and each input in a claim's answer. */
+export interface ResultJson {
+  task: Hash;
+  label: string;
+  delivery: Hash;
+  /** The result record's CID. */
+  result: string;
+  contentType: string;
+  /** The output's size. */
+  bytes: number;
+  /** The output as text, or null for binary output, whose bytes the result route sends raw. */
+  text: string | null;
+  record: ResultRecord;
+}
+
 /** A result as JSON: its text, or null for binary output, which the result route sends as raw bytes. */
-export function resultJson(r: Result) {
+export function resultJson(r: Result): ResultJson {
   return {
     task: r.task,
     label: r.label,
@@ -250,7 +267,7 @@ function routes(ctx: ApiContext): Route[] {
    * replacements end in, as handlers get them.
    */
   const inputsOf = async (t: TaskView) => {
-    const out: Record<string, ReturnType<typeof resultJson>> = {};
+    const out: Record<string, ResultJson> = {};
     for (const input of t.inputs) {
       let id = input;
       for (let v = await node.task(id); v?.replacedBy; v = await node.task(id)) id = v.replacedBy;

@@ -29,9 +29,9 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
   - [x] 4.3 List held claims with their sessions and the time their renewals stop. _Requirements: 4.5_
   - [x] 4.4 Unit tests for hold timing and session expiry with a fake clock. _Requirements: 4.1, 4.2, 4.3_
 
-- [ ] 5. Daemon Client
-  - [ ] 5.1 Write one typed method per route, finding the daemon from a data dir, and raise typed errors with code and rule. _Requirements: 7.1, 7.3_
-  - [ ] 5.2 Check the version line against the health check before the first request. _Requirements: 7.2, 8.2_
+- [x] 5. Daemon Client
+  - [x] 5.1 Write one typed method per route, finding the daemon from a data dir, and raise typed errors with code and rule. _Requirements: 7.1, 7.3_
+  - [x] 5.2 Check the version line against the health check before the first request. _Requirements: 7.2, 8.2_
 
 - [ ] 6. The CLI
   - [ ] 6.1 Implement every command in the design's table on the client, with `--data-dir`, `--json`, readable text and the exit codes. _Requirements: 6.1, 6.2, 6.5, 6.6_

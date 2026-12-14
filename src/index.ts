@@ -1,7 +1,24 @@
 export { CONTROL_FILE, TOKEN_FILE, startDaemon } from './daemon.js';
 export type { RunningDaemon, ControlInfo } from './daemon.js';
 export { MAX_BODY_BYTES, MAX_WAIT_MS, health } from './api.js';
-export type { Health } from './api.js';
+export type { Health, ResultJson } from './api.js';
+export { DaemonClient, DaemonClientError, resolveDataDir } from './client.js';
+export type {
+  Claimed,
+  ClientErrorCode,
+  DaemonClientOptions,
+  EntryAnswer,
+  FileOutput,
+  FollowPage,
+  FoundAnswer,
+  FoundRequest,
+  InviteAnswer,
+  NeedsPage,
+  OpenRequest,
+  RawResult,
+  StoredBlock,
+  TextOutput,
+} from './client.js';
 export { DaemonError, ERROR_STATUS, INTERNAL, errorAnswer, errorStatus } from './errors.js';
 export type { DaemonErrorCode, ErrorBody } from './errors.js';
 export { DEFAULT_HOLD_MS, DEFAULT_SESSION_TTL_MS, Holds } from './holds.js';
