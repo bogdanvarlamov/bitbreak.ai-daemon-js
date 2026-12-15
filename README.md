@@ -454,23 +454,23 @@ npm test            # builds, then runs the unit, multi-daemon and CLI tests
 npm run licenses    # the license check of the production dependencies
 ```
 
-The daemon depends on any 0.2.x release of `@bitbreak/sdk`. Until SDK 0.2.0 is on npm, `package.json` points at a local build of it, `vendor/bitbreak-sdk-0.2.0.tgz`, packed from the `bitbreak-sdk-js` repository on its `v0.2.0` branch. To use a newer build, with `bitbreak-sdk-js` checked out next to this repository:
+The daemon depends on any 0.2.x release of `@bitbreak/sdk` from npm. To try it against an unreleased SDK build, with `bitbreak-sdk-js` checked out next to this repository, install the build without saving it:
 
 ```bash
 cd ../bitbreak-sdk-js
 npm run build
-npm pack -w packages/sdk --pack-destination ../bitbreak-daemon-js/vendor
+npm pack -w packages/sdk --pack-destination ..
 cd ../bitbreak-daemon-js
-npm install ./vendor/bitbreak-sdk-0.2.0.tgz
+npm install --no-save ../bitbreak-sdk-0.2.0.tgz
 ```
 
-Installing the tarball by its path records its new integrity in `package-lock.json`. Once the SDK is published, the dependency becomes `"@bitbreak/sdk": "^0.2.0"` again and `vendor/` goes away.
+`npm ci` puts the published SDK back.
 
 ## Release
 
 Versions are set by hand, with no automatic bumps. A release commit sets the version in `package.json` and adds the version's entry to [`CHANGELOG.md`](CHANGELOG.md). On every push to `main`, the release workflow builds, tests and checks licenses, then stages the committed version on npm with provenance if npm doesn't have it yet (`scripts/stage-publish.mjs`). A maintainer approves it with 2FA on npmjs.com, then runs the workflow again to tag it. A change that breaks compatibility moves the SDK, the daemon and the MCP server to the next minor version together.
 
-The first 0.2 release needs SDK 0.2.0 on npm, and the dependency back on `^0.2.0` (see [Develop](#develop)): a package that depends on a file in `vendor/` can't be installed from npm.
+Release the SDK first when a daemon release needs a new SDK: the daemon's dependency must name a version that is on npm.
 
 ## License
 
