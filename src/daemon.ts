@@ -83,7 +83,9 @@ export async function startDaemon(config: DaemonConfig = {}): Promise<RunningDae
       h.tick().catch((err) => logger.warn(`⚠️  renewing held claims failed: ${err.message}`));
     }, HOLD_TICK_MS);
     ticker.unref();
-    server = http.createServer(controlApi({ node, holds, logger, token, stopping: ending.signal }));
+    // createNode checked the trust setting; the claimable route applies the same one.
+    const trust = config.node?.trust ?? 'members';
+    server = http.createServer(controlApi({ node, trust, holds, logger, token, stopping: ending.signal }));
     const port = await new Promise<number>((resolve, reject) => {
       server!.once('error', reject);
       server!.listen(config.control?.port ?? DEFAULT_CONTROL_PORT, '127.0.0.1', () =>

@@ -84,7 +84,7 @@ Ids in paths are entry hashes. A task can also be named as `<poster key>/<label>
 | `GET /v0.2/tasks/{task}/wait` | Wait for a change or settlement |
 | `GET /v0.2/tasks/{task}/result` | The accepted result: JSON for text, raw bytes otherwise |
 | `POST /v0.2/tasks/{task}/withdraw` | Withdraw |
-| `GET /v0.2/claimable` | Claimable tasks for given worker types |
+| `GET /v0.2/claimable` | Claimable tasks for given worker types, from the members the node trusts (`node.trust`): the tasks its handlers would take |
 | `POST /v0.2/claims`, `GET /v0.2/claims` | Claim and hold, optionally in a session; list held claims |
 | `POST /v0.2/claims/{claim}/deliver` | Deliver text as JSON or a file as raw bytes |
 | `POST /v0.2/claims/{claim}/renew`, `.../fail`, `.../release` | Renew the lease (the daemon renews held claims itself); fail with a reason; release |

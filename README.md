@@ -276,7 +276,7 @@ export default defineConfig({
 
 Run it with `bitbreak daemon --config bitbreak.config.mjs`. Every key is optional, and the default export can also be a function, sync or async, that returns the config.
 
-- `node` takes the SDK's node options: `dataDir`, `network`, `trust` and `logger`. Set the data dir with `--data-dir` or `BITBREAK_DATA_DIR` instead, so that the other commands find the daemon too.
+- `node` takes the SDK's node options: `dataDir`, `network`, `trust` and `logger`. Set the data dir with `--data-dir` or `BITBREAK_DATA_DIR` instead, so that the other commands find the daemon too. `trust` names the members whose tasks the node takes, by default every member: its handlers take only their tasks, and `GET /v0.2/claimable` lists only theirs, so that an agent on the MCP server and every other caller sees the tasks the handlers would take.
 - `workers` are the worker types the node serves, each as the SDK's `node.work()` takes it: `types`, `handler`, and optionally `concurrency` (4), `leaseMs` (5 minutes) and `scanMs` (5 s). The SDK's built-in handlers call an OpenAI-compatible model (`openaiChat`), run a program (`command`) or call a service (`http`); see [Work: handlers](https://github.com/bogdanvarlamov/bitbreak.ai-sdk-js/blob/main/packages/sdk/README.md#work-handlers).
 - `judges` are acceptance functions, each as `node.judgeWith()` takes it: `accept`, for the worker types in `types`, or for every type without it. They give verdicts only on deliveries this member judges, and run the task's checks first. A delivery that no function judges waits in `bitbreak needs` for a person or an agent.
 - `control.port` is the control API's port, 4011 by default.
@@ -352,7 +352,7 @@ Routes sit under `/v0.2/`, the version line. Ids in paths are entry hashes: a ta
 | `GET /v0.2/tasks/{task}/wait` | Wait for a change or settlement |
 | `GET /v0.2/tasks/{task}/result` | The accepted result, or a given delivery's |
 | `POST /v0.2/tasks/{task}/withdraw` | Withdraw |
-| `GET /v0.2/claimable` | Claimable tasks for given worker types |
+| `GET /v0.2/claimable` | Claimable tasks for given worker types, from the members the node trusts |
 | `POST /v0.2/claims`, `GET /v0.2/claims` | Claim and hold, optionally in a session; list held claims |
 | `POST /v0.2/claims/{claim}/deliver` | Deliver text as JSON, or a file as raw bytes |
 | `POST /v0.2/claims/{claim}/renew`, `.../fail`, `.../release` | Renew the lease (the daemon renews held claims itself); fail with a reason; release |

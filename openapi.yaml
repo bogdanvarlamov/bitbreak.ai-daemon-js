@@ -404,8 +404,11 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /v0.2/claimable:
     get:
-      summary: The tasks this member can claim now, of the given worker types or of any type.
-      description: A task whose claims' leases have all lapsed by the node's clock, with a grace of 30 s, is claimable again.
+      summary: The tasks this member can claim now, of the given worker types or of any type, from the members the node trusts.
+      description: >-
+        Lists only tasks that members the node trusts posted: its `node.trust` setting, by default
+        every member, which the node's handlers follow too. A task whose claims' leases have all
+        lapsed by the node's clock, with a grace of 30 s, is claimable again.
       parameters:
         - name: types
           in: query

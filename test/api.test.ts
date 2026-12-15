@@ -1,6 +1,7 @@
 // The control API's routes, through HTTP, on two daemons in one private colony: founding and
 // details files, invitations and joining, documents, tasks with text and binary results, plans,
-// records, blocks, what needs a member, following with long polls, and error answers.
+// records, blocks, what needs a member, following with long polls, and error answers. Then, on two
+// more daemons, the claimable route under a narrowed trust setting.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -359,5 +360,44 @@ describe('control API routes', { concurrency: false }, () => {
       'A to see B leave',
     );
     await refused(post(b, 'leave'), 403, 'not_allowed', 'not-a-member');
+  });
+});
+
+describe("the claimable route follows the node's trust setting", { concurrency: false }, () => {
+  let a: RunningDaemon; // trusts every member, by default
+  let b: RunningDaemon; // trusts only A
+
+  before(async () => {
+    const dir = tmpDir('trust');
+    a = await startDaemon(testConfig(path.join(dir, 'a'), {}, 'a'));
+    b = await startDaemon(testConfig(path.join(dir, 'b'), { node: { trust: { members: [a.node.key] } } }, 'b'));
+    await ok(post(a, 'colony/found', { name: 'trust' }));
+    const { details } = await ok(post(a, 'invitations', { key: b.node.key }));
+    await ok(post(b, 'colony/open', { details }));
+    await until(async () => (await ok(get(b, 'needs'))).invitation, 30000, 'B to see its invitation');
+    await ok(post(b, 'join'));
+    await until(
+      async () => (await ok(get(a, 'colony'))).foundingMembers.includes(b.node.key),
+      30000,
+      'A to see B join',
+    );
+  });
+  after(async () => {
+    await Promise.all([a?.stop(), b?.stop()]);
+  });
+
+  test('GET /claimable lists only the tasks that trusted members posted, as the handlers take them', T, async () => {
+    const fromA = (await ok(post(a, 'tasks', { label: 'from-a', worker_type: 'writing', instructions: 'Write.' })))
+      .task;
+    const fromB = (await ok(post(b, 'tasks', { label: 'from-b', worker_type: 'writing', instructions: 'Write.' })))
+      .task;
+    const claimable = async (d: RunningDaemon, types?: string) =>
+      (await ok(get(d, 'claimable', { types }))).tasks.map((t: any) => t.id).sort();
+    await until(async () => (await claimable(a)).length === 2, 30000, 'A to see both tasks');
+    await until(async () => (await ok(get(b, 'tasks'))).tasks.length === 2, 30000, 'B to see both tasks');
+    assert.deepEqual(await claimable(a), [fromA, fromB].sort(), 'A trusts every member');
+    assert.deepEqual(await claimable(b), [fromA], 'B trusts only A, so it lists no task of its own');
+    assert.deepEqual(await claimable(b, 'writing'), [fromA], 'with worker types too');
+    assert.equal((await ok(get(b, `tasks/${fromB}`))).state, 'queued', 'the task is still in the log, unclaimed');
   });
 });

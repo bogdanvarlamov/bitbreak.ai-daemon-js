@@ -22,6 +22,7 @@ The SDK, daemon and MCP server share the 0.2 version line: every 0.2.x release o
 | CLI | The `bitbreak` command, which talks to the daemon through the control API |
 | Daemon Client | The typed JavaScript client of the control API, used by the CLI and the MCP server |
 | Config Module | An optional JavaScript module that sets node options, handlers and acceptance functions |
+| Trust | The node setting `node.trust`: the members whose tasks the node takes, by default every member |
 | Colony Details | What an inviter passes to an invitee: the colony's address, and for a private colony its network key and password |
 | Details File | A file holding colony details, readable only by the operator's account |
 | Held Claim | A claim made through the control API, whose lease the daemon renews for the caller |
@@ -67,6 +68,7 @@ The SDK, daemon and MCP server share the 0.2 version line: every 0.2.x release o
 3.3 WHEN an operation fails, THE Control API SHALL answer with the SDK's error code and rule, and an HTTP status that matches the code.
 3.4 THE Control API SHALL take and return JSON, except blocks and binary results, which it SHALL take and return as raw bytes with their content type.
 3.5 THE Daemon SHALL publish an OpenAPI document that describes every route, its inputs, its outputs and its errors.
+3.6 THE Control API SHALL list as claimable only the tasks that members the node trusts posted, the tasks the node's handlers would take, so that every caller follows the operator's trust setting.
 
 ### Requirement 4: Claims held for callers
 

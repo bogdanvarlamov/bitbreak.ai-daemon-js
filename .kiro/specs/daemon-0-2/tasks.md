@@ -19,7 +19,7 @@ Rebuild `@bitbreak/daemon` 0.2.0 on branch `v0.2.0`, on SDK 0.2. Work starts onc
   - [x] 3.1 Add the colony routes: key, status, ontology, found, open and colony, with details returned or written to a details file. _Requirements: 2.5, 2.6, 3.1, 3.2_
   - [x] 3.2 Add the membership and document routes: invitations, join, leave, documents, propose, sign and decline. _Requirements: 3.1, 3.2_
   - [x] 3.3 Add the task, plan, record and block routes, with raw bytes for blocks and binary results and deliveries. _Requirements: 3.1, 3.2, 3.4_
-  - [x] 3.4 Add the reading routes: tasks, task, claimable, plans, result, needs, entries and invalid, with long polling for `needs`, `entries` and task waits. _Requirements: 3.1, 5.1, 5.2, 5.3_
+  - [x] 3.4 Add the reading routes: tasks, task, claimable, plans, result, needs, entries and invalid, with long polling for `needs`, `entries` and task waits. _Requirements: 3.1, 3.6, 5.1, 5.2, 5.3_
   - [x] 3.5 Map SDK errors to the design's error answers and statuses. _Requirements: 3.3_
   - [x] 3.6 Rewrite `openapi.yaml` for every route, input, output and error. _Requirements: 3.5_
 

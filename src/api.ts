@@ -13,6 +13,7 @@ import {
   type FollowItem,
   type HandlerResult,
   type Hash,
+  type Key,
   type Logger,
   type NamedFilter,
   type NeedsView,
@@ -20,6 +21,7 @@ import {
   type ResultRecord,
   type TaskQuery,
   type TaskView,
+  type Trust,
 } from '@bitbreak/sdk';
 import { DaemonError, errorAnswer } from './errors.js';
 import { writePrivateFile } from './files.js';
@@ -40,6 +42,11 @@ const TASK_STATES = ['queued', 'claimed', 'delivered', 'failed', 'accepted', 're
 
 export interface ApiContext {
   node: BitbreakNode;
+  /**
+   * The node's trust setting: the members whose tasks its handlers take. GET /claimable lists only
+   * their tasks too, so that every caller takes the tasks the handlers would.
+   */
+  trust: Trust;
   /** The claims the daemon holds for callers, and their sessions. */
   holds: Holds;
   logger: Logger;
@@ -172,6 +179,9 @@ function checkDetailsDir(file: string) {
   if (!dir.isDirectory()) throw bad(`${path.dirname(file)} isn't a directory`, 'invalid-details-file');
 }
 
+/** Whether a node with this trust setting takes the tasks `poster` posts, as the SDK's worker runtime decides. */
+const trusts = (trust: Trust, poster: Key) => trust === 'members' || trust.members.includes(poster);
+
 /** A media type that is safe to send as a Content-Type header. */
 function safeContentType(ct: string): string {
   return /^[\w.+-]+\/[\w.+-]+(\s*;[ -~]*)?$/.test(ct) ? ct : 'application/octet-stream';
@@ -236,7 +246,7 @@ function decodeNeedsCursor(cursor: string): Set<string> {
 // ---- routes ---------------------------------------------------------------------------------------
 
 function routes(ctx: ApiContext): Route[] {
-  const { node, holds, stopping } = ctx;
+  const { node, trust, holds, stopping } = ctx;
   const json = (v: unknown): Answer => ({ json: v });
   const entry = async (p: Promise<string>): Promise<Answer> => json({ entry: await p });
 
@@ -477,7 +487,9 @@ function routes(ctx: ApiContext): Route[] {
       path: ['claimable'],
       handle: async (c) => {
         const types = listParam(c.query, 'types');
-        return json({ tasks: await node.claimable(types.length ? types : undefined) });
+        const tasks = await node.claimable(types.length ? types : undefined);
+        // Only the tasks the node's handlers would take, by its trust setting: one setting for every caller.
+        return json({ tasks: tasks.filter((t) => trusts(trust, t.poster)) });
       },
     },
 
