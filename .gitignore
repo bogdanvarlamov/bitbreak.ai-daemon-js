@@ -5,3 +5,4 @@ dist/
 coverage/
 .env
 *.log
+!examples/jellyfin-errors/sample.log
