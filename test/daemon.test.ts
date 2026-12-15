@@ -1,104 +1,205 @@
-// Daemon tests: config loading, env mapping, the control API, claim holds for external workers,
-// and a smoke test of every CLI command.
+// The daemon process and access to its control API: the node with its config's handlers and
+// acceptance functions, the data dir lock, the access token, the Host header and the health check.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { mock } from '@bitbreak/sdk';
+import { PROTOCOL, SDK_VERSION, versionLine } from '@bitbreak/sdk';
 import {
-  DaemonClient,
-  configFromEnv,
+  CONTROL_FILE,
+  DAEMON_VERSION,
+  LOCK_FILE,
+  TOKEN_FILE,
   loadConfigFile,
   mergeConfig,
   startDaemon,
   type RunningDaemon,
 } from '../src/index.js';
-import { dialAddr, fastOptions, startNode, stopAll, tmpDir, until } from './helpers.js';
+import { testConfig, tmpDir, until } from './helpers.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const cliJs = path.resolve(here, '../dist/cli.js');
 const T = { timeout: 90000 };
 
-describe('config', () => {
-  test('a config module with a mock worker completes a task', T, async () => {
-    const dir = await tmpDir('cfg');
-    const file = path.join(dir, 'bitbreak.config.mjs');
-    const sdkUrl = import.meta.resolve('@bitbreak/sdk');
-    fs.writeFileSync(
-      file,
-      `import { mock } from ${JSON.stringify(sdkUrl)};
-export default () => ({
-  node: { dataDir: ${JSON.stringify(path.join(dir, 'data'))}, group: 'cfg', writeAccess: { mode: 'open' }, scanMs: 300,
-          network: { mode: 'private', mdns: false, tcpPort: 0, wsPort: 0, listenHost: '127.0.0.1' }, logger: { info() {}, warn() {}, error() {} } },
-  workers: [{ types: ['generic'], handler: mock({ output: 'from config' }) }],
-  control: { port: 0 },
-});`,
-    );
-    const d = await startDaemon(await loadConfigFile(file));
-    try {
-      const r = await d.node.run({ task_id: 'c1', payload: {} }, { timeoutMs: 20000 });
-      assert.equal(r.text, 'from config');
-    } finally {
-      await d.stop();
-    }
-  });
+/** Every route openapi.yaml documents, as [method, path], with each path parameter as `x`. */
+function documentedRoutes(): Array<[string, string]> {
+  const routes: Array<[string, string]> = [];
+  let route: string | null = null;
+  for (const line of fs.readFileSync(new URL('../openapi.yaml', import.meta.url), 'utf8').split(/\r?\n/)) {
+    const p = /^ {2}(\/\S*):\s*$/.exec(line);
+    if (p) route = p[1].replace(/\{[^}]+\}/g, 'x');
+    const m = /^ {4}(get|post|put|patch|delete):/.exec(line);
+    if (m && route) routes.push([m[1].toUpperCase(), route]);
+  }
+  return routes;
+}
 
-  test('BITBREAK_* variables map onto options, and POC_* names still work', () => {
-    const c = configFromEnv({
-      POC_GROUP: 'team',
-      POC_PRIVATE: '1',
-      POC_ADMINS: 'a,b',
-      BITBREAK_LEASE_MS: '1234',
-      POC_INBOX_DIR: './in',
-      POC_DB_PORT: '5001',
-    });
-    assert.equal(c.node.group, 'team');
-    assert.equal(c.node.network!.mode, 'private');
-    assert.equal(c.node.network!.tcpPort, 5001);
-    assert.deepEqual(c.node.writeAccess!.admins, ['a', 'b']);
-    assert.equal(c.node.leaseMs, 1234);
-    assert.equal(c.inboxDir, './in');
-    const both = configFromEnv({ POC_GROUP: 'old', BITBREAK_GROUP: 'new' });
-    assert.equal(both.node.group, 'new', 'BITBREAK_* wins over POC_*');
-    const merged = mergeConfig({ node: { dataDir: 'x', group: 'file' } }, configFromEnv({ BITBREAK_GROUP: 'env' }));
-    assert.equal(merged.node.group, 'env');
-    assert.equal(merged.node.dataDir, 'x');
-  });
+describe('the daemon process', () => {
+  test(
+    "runs one node, with its config's handlers and acceptance functions, before and after it holds a colony",
+    T,
+    async () => {
+      const dir = tmpDir('process');
+      const dataDir = path.join(dir, 'data');
+      const file = path.join(dir, 'bitbreak.config.mjs');
+      fs.writeFileSync(
+        file,
+        `import { acceptIfChecksPass, mock } from ${JSON.stringify(import.meta.resolve('@bitbreak/sdk'))};
+export default () => ({
+  workers: [{ types: ['echo'], handler: mock({ output: 'from the config' }) }],
+  judges: [{ types: ['echo'], accept: acceptIfChecksPass }],
+});`,
+      );
+      const config = mergeConfig(await loadConfigFile(file), testConfig(dataDir, {}, 'process'));
+      let d = await startDaemon(config);
+      try {
+        assert.equal((await d.node.status()).colony, null, 'the node starts without a colony');
+        await d.node.found({ name: 'process', private: true });
+        const id = await d.node.post({ label: 'echo-1', worker_type: 'echo', instructions: 'Say it.' });
+        await until(
+          async () => (await d.node.task(id))?.state === 'accepted',
+          30000,
+          'the config to do and judge the task',
+        );
+        assert.equal((await d.node.result(id)).text, 'from the config');
+
+        await d.stop();
+        for (const f of [CONTROL_FILE, TOKEN_FILE, LOCK_FILE])
+          assert.ok(!fs.existsSync(path.join(dataDir, f)), `stopping removes ${f}`);
+        d = await startDaemon(config);
+        assert.equal((await d.node.status()).colony?.name, 'process', 'a restart opens the colony again');
+        assert.equal((await d.node.task(id))?.state, 'accepted');
+      } finally {
+        await d.stop();
+      }
+    },
+  );
+
+  test(
+    "refuses a second daemon on the data dir, naming its process, and takes over a dead process's lock",
+    T,
+    async () => {
+      const dataDir = tmpDir('lock');
+      const lock = path.join(dataDir, LOCK_FILE);
+      const d = await startDaemon(testConfig(dataDir, {}, 'lock'));
+      try {
+        assert.equal(fs.readFileSync(lock, 'utf8').trim(), String(process.pid));
+        await assert.rejects(
+          startDaemon(testConfig(dataDir, {}, 'lock-2')),
+          (err: any) => err.code === 'daemon_running' && err.message.includes(`process ${process.pid}`),
+        );
+        assert.ok(fs.existsSync(path.join(dataDir, CONTROL_FILE)), "the refused daemon leaves the running one's files");
+      } finally {
+        await d.stop();
+      }
+      const gone = spawnSync(process.execPath, ['-e', '']).pid;
+      fs.writeFileSync(lock, `${gone}\n`);
+      const again = await startDaemon(testConfig(dataDir, {}, 'lock-3'));
+      try {
+        assert.equal(fs.readFileSync(lock, 'utf8').trim(), String(process.pid));
+      } finally {
+        await again.stop();
+      }
+    },
+  );
 });
 
-describe('control API', { concurrency: false }, () => {
+describe('access to the control API', () => {
   let d: RunningDaemon;
-  let client: DaemonClient;
   before(async () => {
-    const dir = await tmpDir('api');
-    d = await startDaemon({
-      node: fastOptions(dir, { group: 'api' }, 'api'),
-      control: { port: 0 },
-      workers: [{ types: ['generic'], handler: mock({ output: 'api result' }) }],
-    });
-    client = new DaemonClient({ dataDir: dir });
+    d = await startDaemon(testConfig(tmpDir('access'), {}, 'access'));
   });
   after(async () => {
     await d?.stop();
   });
 
-  test('requests without the token, or with a wrong one, get 401', async () => {
-    const none = await fetch(`http://127.0.0.1:${d.port}/v1/identity`);
-    assert.equal(none.status, 401);
-    const wrong = await fetch(`http://127.0.0.1:${d.port}/v1/identity`, { headers: { authorization: 'Bearer nope' } });
-    assert.equal(wrong.status, 401);
-    const ok = await fetch(`http://127.0.0.1:${d.port}/v1/health`, { headers: { authorization: `Bearer ${d.token}` } });
-    assert.equal(ok.status, 200);
+  /**
+   * A request with exactly these headers; Node sends Host 127.0.0.1:<port> unless one is given. A
+   * POST carries a body that isn't JSON, so that a route that reads its body acts on nothing.
+   */
+  const send = (method: string, route: string, headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: d.port, method, path: route, headers }, (res) => {
+        let s = '';
+        res.on('data', (c) => (s += c));
+        res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(s) }));
+      });
+      req.on('error', reject);
+      req.end(method === 'POST' ? '{' : undefined);
+    });
+  const get = (route: string, headers: Record<string, string> = {}) => send('GET', route, headers);
+  const auth = () => ({ authorization: `Bearer ${d.token}` });
+
+  test('the health check reports the versions without the token', async () => {
+    const r = await get('/health');
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { daemon: DAEMON_VERSION, sdk: SDK_VERSION, protocol: PROTOCOL });
+    assert.equal(versionLine(DAEMON_VERSION), versionLine(PROTOCOL));
   });
 
-  test('the token file is private to this user', () => {
-    const file = path.join(d.dataDir, 'control.token');
+  test('every other request needs the access token', async () => {
+    const none = await get('/v0.2/key');
+    assert.equal(none.status, 401);
+    assert.deepEqual(none.body.error.code, 'unauthorized');
+    assert.equal(none.body.error.rule, 'missing-token');
+    const wrong = await get('/v0.2/key', { authorization: 'Bearer nope' });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.body.error.rule, 'wrong-token');
+    const unknown = await get('/v0.2/nope', auth());
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.body.error.rule, 'unknown-route');
+    const old = await get('/v1/health', auth());
+    assert.equal(old.status, 404);
+    assert.match(old.body.error.message, /\/v0\.2\//);
+  });
+
+  test('a request for another host is refused, the health check too', async () => {
+    for (const [route, headers] of [
+      ['/health', { host: `evil.example:${d.port}` }],
+      ['/v0.2/key', { host: 'evil.example', ...auth() }],
+      ['/health', { host: `127.0.0.1:${d.port + 1}` }],
+    ] as const) {
+      const r = await get(route, headers);
+      assert.equal(r.status, 403, `${route} for ${headers.host}`);
+      assert.equal(r.body.error.code, 'not_allowed');
+      assert.equal(r.body.error.rule, 'foreign-host');
+    }
+    assert.equal((await get('/health', { host: `localhost:${d.port}` })).status, 200);
+  });
+
+  test('every route openapi.yaml documents refuses a request without the token, with a wrong one, or for another host', async () => {
+    const routes = documentedRoutes();
+    assert.ok(routes.length >= 40, `openapi.yaml documents ${routes.length} routes`);
+    const wrongToken = { authorization: `Bearer ${'0'.repeat(d.token.length)}` };
+    for (const [method, route] of routes) {
+      const what = `${method} ${route}`;
+      const foreign = await send(method, route, { host: `evil.example:${d.port}`, ...auth() });
+      assert.deepEqual([foreign.status, foreign.body.error.rule], [403, 'foreign-host'], what);
+      if (route === '/health') continue;
+      const none = await send(method, route);
+      assert.deepEqual([none.status, none.body.error.rule], [401, 'missing-token'], what);
+      const wrong = await send(method, route, wrongToken);
+      assert.deepEqual([wrong.status, wrong.body.error.rule], [401, 'wrong-token'], what);
+    }
+    assert.equal((await d.node.status()).colony, null, 'the refused requests founded and opened nothing');
+    assert.deepEqual((await get('/v0.2/claims', auth())).body, { claims: [] }, 'and claimed nothing');
+    // With the token, each documented route is one the daemon has: what refused the requests was the access check.
+    for (const [method, route] of routes) {
+      const r = await send(method, route, auth());
+      assert.notEqual(r.body?.error?.rule, 'unknown-route', `${method} ${route} is a route`);
+    }
+  });
+
+  test('control.json holds the port, and control.token is private to this user', () => {
+    const info = JSON.parse(fs.readFileSync(path.join(d.dataDir, CONTROL_FILE), 'utf8'));
+    assert.equal(info.port, d.port);
+    assert.equal(info.pid, process.pid);
+    const file = path.join(d.dataDir, TOKEN_FILE);
+    assert.equal(fs.readFileSync(file, 'utf8'), d.token);
     if (process.platform === 'win32') {
       const acl = spawnSync('icacls', [file], { encoding: 'utf8' }).stdout;
-      assert.doesNotMatch(acl, /\(I\)/, 'token file still inherits permissions');
+      assert.doesNotMatch(acl, /\(I\)/, 'the token file still inherits permissions');
       assert.doesNotMatch(acl, /Everyone|BUILTIN\\Users/);
     } else {
       assert.equal(fs.statSync(file).mode & 0o077, 0);
@@ -110,243 +211,6 @@ describe('control API', { concurrency: false }, () => {
       .flat()
       .find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
     if (!ip) return t.skip('no non-loopback IPv4 address on this machine');
-    await assert.rejects(fetch(`http://${ip}:${d.port}/v1/health`, { signal: AbortSignal.timeout(3000) }));
-  });
-
-  test('tasks: post, status, wait, result', async () => {
-    const posted = await client.postTask({ task_id: 'a1', payload: {} });
-    assert.equal(posted.task_id, 'a1');
-    const waited = await client.wait('a1', { timeoutSeconds: 20 });
-    assert.equal(waited.status, 'acknowledged');
-    const r = await client.result('a1');
-    assert.equal(r.text, 'api result');
-    assert.equal((await client.task('a1')).status, 'acknowledged');
-    assert.ok((await client.tasks()).tasks.some((t: any) => t.task_id === 'a1'));
-    await assert.rejects(client.task('nope'), /no task "nope"/);
-  });
-
-  test('plans: post, list, get', async () => {
-    await client.postPlan({ plan_id: 'pl', waves: [[{ task_id: 'pl-1', payload: {} }]] });
-    await client.wait('pl-1', { timeoutSeconds: 20 });
-    await until(async () => (await client.plan('pl')).completed, 10000, 'plan completes');
-    assert.ok((await client.plans()).plans.some((p: any) => p.plan_id === 'pl'));
-  });
-
-  test('identity, items, groups and grants', async () => {
-    const id = await client.identity();
-    assert.equal(id.peerId, d.node.myId);
-    const r = await client.handle({ task_id: 'it1', payload: {} });
-    assert.match(r.result, /queued task it1/);
-    assert.deepEqual((await client.groups()).groups, []);
-    await assert.rejects(
-      client.grant(['not-an-identity']),
-      /no admin-controlled access list|not a write identity|only an admin/,
-    );
-  });
-
-  test('manual receipt', async () => {
-    await client.postTask({ task_id: 'm1', worker_type: 'nobody', payload: {} });
-    await assert.rejects(client.receive('m1', { accept: true }), /nothing to acknowledge/);
-  });
-
-  test('external worker: session, claimable, claim, submit text and binary, fail, release', async () => {
-    const { session_id } = await client.openSession('test');
-    await client.postTask({ task_id: 'x1', worker_type: 'agent', payload: { q: 'hi' }, instructions: 'answer' });
-    await client.postTask({ task_id: 'x2', worker_type: 'agent', payload: {} });
-    await client.postTask({ task_id: 'x3', worker_type: 'agent', payload: {}, max_attempts: 1 });
-    await client.postTask({ task_id: 'x4', worker_type: 'agent', payload: {} });
-    const list = await client.claimable(['agent']);
-    assert.deepEqual(list.tasks.map((t: any) => t.task_id).sort(), ['x1', 'x2', 'x3', 'x4']);
-    assert.equal(list.tasks.find((t: any) => t.task_id === 'x1').instructions, 'answer');
-
-    const c = await client.claim(session_id, 'x1', ['agent']);
-    assert.deepEqual(c.task.payload, { q: 'hi' });
-    await client.submit(session_id, 'x1', { output: 'agent text' });
-    assert.equal((await client.wait('x1', { timeoutSeconds: 20 })).status, 'acknowledged');
-
-    await client.claim(session_id, 'x2', ['agent']);
-    const png = Buffer.alloc(40000, 1);
-    await client.submit(session_id, 'x2', { output_base64: png.toString('base64'), contentType: 'image/png' });
-    await client.wait('x2', { timeoutSeconds: 20 });
-    const r2 = await client.result('x2');
-    assert.equal(r2.contentType, 'image/png');
-    assert.equal(Buffer.from(r2.base64, 'base64').length, 40000);
-
-    await client.claim(session_id, 'x3', ['agent']);
-    await client.fail(session_id, 'x3', 'cannot do it');
-    assert.equal((await client.task('x3')).status, 'failed');
-
-    await client.claim(session_id, 'x4', ['agent']);
-    await client.release(session_id, 'x4');
-    assert.equal((await client.task('x4')).status, 'queued');
-    assert.equal((await client.task('x4')).attempts, 0);
-
-    await assert.rejects(client.claim('bogus', 'x4', ['agent']), /unknown or expired session/);
-    await assert.rejects(client.submit(session_id, 'x4', { output: 'x' }), /no claim on task/);
-    await client.closeSession(session_id);
-  });
-});
-
-describe('claim hold', { concurrency: false }, () => {
-  test(
-    'a connected session keeps its claim; a disconnected one is reclaimed; the cap stops renewal',
-    { timeout: 120000 },
-    async () => {
-      const dir = await tmpDir('hold');
-      const d = await startDaemon({
-        node: fastOptions(dir, { group: 'hold', leaseMs: 2000, heartbeatMs: 500 }, 'hold'),
-        control: { port: 0 },
-        claims: { sessionTtlMs: 1500, maxHoldMsByType: { capped: 3000 } },
-      });
-      const client = new DaemonClient({ dataDir: dir });
-      const other = await startNode('hold-other', {
-        group: 'hold',
-        leaseMs: 2000,
-        network: { bootstrap: [dialAddr(d.node as any)] },
-      });
-      let pinging: NodeJS.Timeout | null = null;
-      try {
-        const { session_id } = await client.openSession();
-        pinging = setInterval(() => client.ping(session_id).catch(() => {}), 300);
-        await client.postTask({ task_id: 'held', worker_type: 'agent', payload: {} });
-        await client.postTask({ task_id: 'cap', worker_type: 'capped', payload: {} });
-        await until(() => other.task('held') && other.task('cap'), 20000, 'tasks replicate');
-        await client.claim(session_id, 'held', ['agent']);
-        await client.claim(session_id, 'cap', ['capped']);
-        // Register the other worker only once it has seen both claims, or it would claim too.
-        await until(
-          () => other.task('held')?.status === 'claimed' && other.task('cap')?.status === 'claimed',
-          20000,
-          'claims replicate',
-        );
-        other.work({ types: ['agent', 'capped'], handler: mock({ output: 'other took it' }) });
-
-        // The capped claim stops being renewed after 3 s even though the session is alive.
-        await until(() => d.node.task('cap')?.status === 'acknowledged', 30000, 'capped claim reclaimed');
-        // Well past several leases, the held claim is still ours.
-        await new Promise((r) => setTimeout(r, 2000));
-        assert.equal(d.node.task('held')!.status, 'claimed');
-        assert.equal(d.node.task('held')!.claims.length, 1);
-
-        // Disconnect: renewal stops, the lease expires, and the other worker reclaims.
-        clearInterval(pinging);
-        pinging = null;
-        await until(() => d.node.task('held')?.status === 'acknowledged', 30000, 'disconnected claim reclaimed');
-        assert.equal(d.node.task('held')!.worker_id, other.myId);
-      } finally {
-        if (pinging) clearInterval(pinging);
-        await stopAll(other);
-        await d.stop();
-      }
-    },
-  );
-});
-
-describe('CLI', { concurrency: false }, () => {
-  test('every command runs against a test daemon, and --help lists them', T, async () => {
-    const dir = await tmpDir('cli');
-    const d = await startDaemon({
-      node: fastOptions(dir, { group: 'cli' }, 'cli'),
-      control: { port: 0 },
-      workers: [
-        { types: ['generic'], handler: mock({ output: 'cli result' }) },
-        {
-          types: ['broken'],
-          handler: async () => {
-            throw new Error('boom');
-          },
-        },
-      ],
-    });
-    // Async on purpose: the daemon runs in this process, so a blocking spawn would deadlock it.
-    const run = (...args: string[]) =>
-      new Promise<{ code: number | null; out: string }>((resolve) => {
-        const child = spawn(process.execPath, [cliJs, ...args, '--data-dir', dir]);
-        let out = '';
-        child.stdout.on('data', (d) => (out += d));
-        child.stderr.on('data', (d) => (out += d));
-        child.on('close', (code) => resolve({ code, out }));
-        child.stdin.end(args.includes('-') ? '{"task_id":"stdin-1","payload":{}}' : '');
-      });
-    try {
-      const help = spawnSync(process.execPath, [cliJs, '--help'], { encoding: 'utf8' }).stdout;
-      for (const c of [
-        'daemon',
-        'post',
-        'plan',
-        'status',
-        'wait',
-        'results',
-        'receive',
-        'grant',
-        'identity',
-        'gen-swarm-key',
-        'mcp',
-      ])
-        assert.match(help, new RegExp(`\\b${c}\\b`));
-      const taskFile = path.join(dir, 'task.json');
-      fs.writeFileSync(taskFile, JSON.stringify({ task_id: 'cli-1', payload: {} }));
-      const planFile = path.join(dir, 'plan.json');
-      fs.writeFileSync(planFile, JSON.stringify({ plan_id: 'cli-plan', waves: [[{ task_id: 'cli-2', payload: {} }]] }));
-      assert.match((await run('post', taskFile)).out, /cli-1/);
-      assert.match((await run('post', '-')).out, /stdin-1/);
-      assert.match((await run('plan', planFile)).out, /cli-plan/);
-      await until(
-        () => d.node.task('cli-1')?.status === 'acknowledged' && d.node.task('cli-2')?.status === 'acknowledged',
-        20000,
-        'tasks done',
-      );
-      assert.match((await run('status')).out, /task cli-1 \| acknowledged/);
-      assert.match((await run('status', 'cli-1')).out, /"status": "acknowledged"/);
-      const listed = JSON.parse((await run('status', '--json')).out);
-      assert.ok(listed.tasks.some((t: any) => t.task_id === 'cli-1'));
-      assert.ok(listed.plans.some((p: any) => p.plan_id === 'cli-plan'));
-
-      // Exit codes for scripts: 0 accepted, 2 not done yet, 3 will not be done.
-      const accepted = await run('wait', 'cli-1', '--timeout', '5');
-      assert.equal(accepted.code, 0);
-      assert.equal(JSON.parse(accepted.out).status, 'acknowledged');
-      fs.writeFileSync(
-        path.join(dir, 'idle.json'),
-        JSON.stringify({ task_id: 'idle', worker_type: 'nobody', payload: {} }),
-      );
-      await run('post', path.join(dir, 'idle.json'));
-      const pending = await run('wait', 'idle', '--timeout', '1');
-      assert.equal(pending.code, 2);
-      assert.equal(JSON.parse(pending.out).status, 'queued');
-      const notYet = await run('results', 'idle');
-      assert.equal(notYet.code, 2);
-      assert.match(notYet.out, /task status: queued/);
-      fs.writeFileSync(
-        path.join(dir, 'broken.json'),
-        JSON.stringify({ task_id: 'broken', worker_type: 'broken', payload: {}, max_attempts: 1 }),
-      );
-      await run('post', path.join(dir, 'broken.json'));
-      const gaveUp = await run('wait', 'broken', '--timeout', '20');
-      assert.equal(gaveUp.code, 3);
-      assert.equal(JSON.parse(gaveUp.out).status, 'failed');
-      assert.equal((await run('results', 'broken')).code, 3);
-      assert.equal((await run('wait', 'nope', '--timeout', '1')).code, 1);
-      assert.match((await run('results', 'cli-1')).out, /cli result/);
-      const outFile = path.join(dir, 'out.txt');
-      await run('results', 'cli-1', '--out', outFile);
-      assert.equal(fs.readFileSync(outFile, 'utf8'), 'cli result');
-      const rcv = await run('receive', 'cli-1', '--accept');
-      assert.equal(rcv.code, 1);
-      assert.match(rcv.out, /nothing to acknowledge/);
-      assert.match((await run('grant', '02ab')).out, /error/);
-      assert.match((await run('identity')).out, new RegExp(d.node.myId));
-      assert.match(
-        spawnSync(process.execPath, [cliJs, 'gen-swarm-key'], { encoding: 'utf8' }).stdout,
-        /^[0-9a-f]{64}\s*$/,
-      );
-      assert.equal((await run('bogus')).code, 1);
-    } finally {
-      await d.stop();
-    }
-    // identity with no daemon running creates the identity and prints it.
-    const fresh = await tmpDir('cli-fresh');
-    const r = spawnSync(process.execPath, [cliJs, 'identity', '--data-dir', fresh], { encoding: 'utf8' });
-    assert.match(r.stdout, /"writeIdentity": "[0-9a-f]{66}"/);
+    await assert.rejects(fetch(`http://${ip}:${d.port}/health`, { signal: AbortSignal.timeout(3000) }));
   });
 });
