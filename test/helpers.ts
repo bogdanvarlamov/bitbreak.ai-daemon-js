@@ -55,14 +55,14 @@ export interface CallOptions {
   query?: Record<string, string | number | boolean | undefined>;
 }
 
-/** One control API request to a daemon in this process, with its token. `route` follows /v0.2/. */
+/** One control API request to a daemon in this process, with its token. `route` follows /v0.3/. */
 export async function call(
   d: { port: number; token: string },
   method: string,
   route: string,
   opts: CallOptions = {},
 ): Promise<Reply> {
-  const url = new URL(`http://127.0.0.1:${d.port}/v0.2/${route}`);
+  const url = new URL(`http://127.0.0.1:${d.port}/v0.3/${route}`);
   for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
   const headers: Record<string, string> = { authorization: `Bearer ${d.token}` };
   let body: Uint8Array | string | undefined;

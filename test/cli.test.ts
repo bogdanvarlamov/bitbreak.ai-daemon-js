@@ -114,7 +114,7 @@ describe('the CLI against real daemons', { concurrency: false }, () => {
         fs.writeFileSync(f, details);
         return f;
       };
-      const otherProtocol = variant({ protocol: 'bitbreak/0.3' });
+      const otherProtocol = variant({ protocol: 'bitbreak/0.1' });
       await refused(post(b, 'colony/open', { details: otherProtocol }), 422, 'unsupported_protocol');
       await cliError(
         b.dataDir,
@@ -249,7 +249,7 @@ describe('the version check, through the CLI', () => {
 
   test('refuses a daemon of another version line, or one that reports none, before it sends anything else', async () => {
     const otherLine = `${major}.${Number(minor) + 1}.0`;
-    const other = await fakeDaemon(versions(otherLine), { 'GET /v0.2/tasks': { tasks: [] } });
+    const other = await fakeDaemon(versions(otherLine), { 'GET /v0.3/tasks': { tasks: [] } });
     const err = await cliError(other.dataDir, ['tasks'], 'version_mismatch', 'version-line');
     assert.ok(err.message.includes(otherLine) && err.message.includes(DAEMON_VERSION), err.message);
     assert.deepEqual(
@@ -264,9 +264,9 @@ describe('the version check, through the CLI', () => {
   });
 
   test('works with a daemon of its own line and another patch', async () => {
-    const same = await fakeDaemon(versions(`${major}.${minor}.99`), { 'GET /v0.2/tasks': { tasks: [] } });
+    const same = await fakeDaemon(versions(`${major}.${minor}.99`), { 'GET /v0.3/tasks': { tasks: [] } });
     assert.deepEqual(await cliJson(same.dataDir, ['tasks']), { tasks: [] });
-    assert.deepEqual(same.seen, ['GET /health', 'GET /v0.2/tasks']);
+    assert.deepEqual(same.seen, ['GET /health', 'GET /v0.3/tasks']);
     assert.deepEqual(same.tokens, [undefined, 'Bearer the-token']);
   });
 });

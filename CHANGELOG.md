@@ -1,5 +1,13 @@
 # @bitbreak/daemon
 
+## 0.3.0
+
+Built on `@bitbreak/sdk` 0.3, whose colonies use the protocol `bitbreak/0.3`. A 0.3 daemon doesn't open 0.2 colonies, and 0.2 clients don't talk to it.
+
+- **Plans of any size.** `POST /v0.3/plans/{name}/close` and `bitbreak plan close` close a plan with a record that names only the plan, so a plan of more than 1,000 tasks closes and completes.
+- **Routes move to `/v0.3/`.** Every route but `GET /health` sits under the new version line's prefix. `DaemonClient` and the CLI use it, and refuse a daemon of another line.
+- **No examples in this repository.** The Jellyfin error summary and subtitle translation walkthroughs moved to their own colony repository, `bitbreak-colony-jellyfin-homelab`.
+
 ## 0.2.0
 
 The daemon's first release on npm, built on `@bitbreak/sdk` 0.2. One daemon hosts one SDK node for one data dir and one colony, and offers every operation of the SDK's Node API through a local control API, a typed client and the `bitbreak` CLI. It replaces the 0.1 daemon of this repository, and 0.1 routes, commands, configuration and data dirs don't work with it.

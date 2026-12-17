@@ -1,6 +1,6 @@
 // Following with late entries (5.1), on two daemons. A node cut off from the other keeps writing.
 // Once it reconnects, the other daemon receives its entry late, and the entry sorts before one that
-// daemon's followers were given already. GET /v0.2/entries still returns it: to a long poll waiting
+// daemon's followers were given already. GET /v0.3/entries still returns it: to a long poll waiting
 // from the cursor past that entry, and to a cursor taken before the cut. bitbreak follow, running all
 // along, prints it once it arrives.
 import assert from 'node:assert/strict';

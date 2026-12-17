@@ -227,76 +227,76 @@ export class DaemonClient {
     return this.fetchHealth(this.port());
   }
 
-  /** GET /v0.2/key: the member key. */
+  /** GET /v0.3/key: the member key. */
   key(): Promise<{ key: Key }> {
     return this.json('GET', 'key');
   }
 
-  /** GET /v0.2/status */
+  /** GET /v0.3/status */
   status(): Promise<NodeStatus> {
     return this.json('GET', 'status');
   }
 
-  /** GET /v0.2/ontology */
+  /** GET /v0.3/ontology */
   ontology(): Promise<OntologyView> {
     return this.json('GET', 'ontology');
   }
 
-  /** POST /v0.2/colony/found */
+  /** POST /v0.3/colony/found */
   found(o: FoundRequest): Promise<FoundAnswer> {
     return this.json('POST', 'colony/found', { json: { ...o, detailsFile: absolute(o.detailsFile) } });
   }
 
-  /** POST /v0.2/colony/open: open a colony from its details or a details file. */
+  /** POST /v0.3/colony/open: open a colony from its details or a details file. */
   open(o: OpenRequest): Promise<{ colony: ColonyView }> {
     return this.json('POST', 'colony/open', { json: { ...o, detailsFile: absolute(o.detailsFile) } });
   }
 
-  /** GET /v0.2/colony */
+  /** GET /v0.3/colony */
   colony(): Promise<ColonyView> {
     return this.json('GET', 'colony');
   }
 
   // ---- membership -------------------------------------------------------------------------------
 
-  /** POST /v0.2/invitations */
+  /** POST /v0.3/invitations */
   invite(key: Key, o: { detailsFile?: string } = {}): Promise<InviteAnswer> {
     return this.json('POST', 'invitations', { json: { key, detailsFile: absolute(o.detailsFile) } });
   }
 
-  /** POST /v0.2/join */
+  /** POST /v0.3/join */
   join(o: { name?: string } = {}): Promise<EntryAnswer> {
     return this.json('POST', 'join', { json: o });
   }
 
-  /** POST /v0.2/leave */
+  /** POST /v0.3/leave */
   leave(): Promise<EntryAnswer> {
     return this.json('POST', 'leave');
   }
 
   // ---- documents --------------------------------------------------------------------------------
 
-  /** GET /v0.2/documents, of one kind or of every kind. */
+  /** GET /v0.3/documents, of one kind or of every kind. */
   documents(kind?: string): Promise<{ documents: DocumentView[] }> {
     return this.json('GET', 'documents', { query: { kind } });
   }
 
-  /** GET /v0.2/documents/{version} */
+  /** GET /v0.3/documents/{version} */
   document(version: Hash): Promise<VersionView> {
     return this.json('GET', `documents/${segment(version)}`);
   }
 
-  /** POST /v0.2/documents */
+  /** POST /v0.3/documents */
   propose(o: ProposeOptions): Promise<{ version: Hash }> {
     return this.json('POST', 'documents', { json: o });
   }
 
-  /** POST /v0.2/documents/{version}/sign */
+  /** POST /v0.3/documents/{version}/sign */
   sign(version: Hash): Promise<EntryAnswer> {
     return this.json('POST', `documents/${segment(version)}/sign`);
   }
 
-  /** POST /v0.2/documents/{version}/decline */
+  /** POST /v0.3/documents/{version}/decline */
   decline(version: Hash, reason: string): Promise<EntryAnswer> {
     return this.json('POST', `documents/${segment(version)}/decline`, { json: { reason } });
   }
@@ -304,25 +304,25 @@ export class DaemonClient {
   // ---- tasks ------------------------------------------------------------------------------------
   // A task is its id or `<poster key>/<label>`.
 
-  /** POST /v0.2/tasks */
+  /** POST /v0.3/tasks */
   post(task: TaskSpec): Promise<{ task: Hash }> {
     return this.json('POST', 'tasks', { json: task });
   }
 
-  /** GET /v0.2/tasks */
+  /** GET /v0.3/tasks */
   tasks(q: TaskQuery = {}): Promise<{ tasks: TaskView[] }> {
     return this.json('GET', 'tasks', {
       query: { state: many(q.state), poster: q.poster, workerType: q.workerType, to: q.to, plan: q.plan },
     });
   }
 
-  /** GET /v0.2/tasks/{task} */
+  /** GET /v0.3/tasks/{task} */
   task(task: string): Promise<TaskView> {
     return this.json('GET', `tasks/${segment(task)}`);
   }
 
   /**
-   * GET /v0.2/tasks/{task}/wait: the task once it settles or is stuck, once its state is no longer
+   * GET /v0.3/tasks/{task}/wait: the task once it settles or is stuck, once its state is no longer
    * `from`, or after `timeoutMs` (30000 by default, 120000 at most).
    */
   wait(task: string, o: { from?: TaskStateName; timeoutMs?: number } = {}): Promise<TaskView> {
@@ -330,7 +330,7 @@ export class DaemonClient {
   }
 
   /**
-   * GET /v0.2/tasks/{task}/result: the accepted result, or with `delivery` that delivery's result.
+   * GET /v0.3/tasks/{task}/result: the accepted result, or with `delivery` that delivery's result.
    * Text comes as JSON, and any other output as its raw bytes.
    */
   async result(task: string, o: { delivery?: Hash; timeoutMs?: number } = {}): Promise<ResultJson | RawResult> {
@@ -349,49 +349,49 @@ export class DaemonClient {
     };
   }
 
-  /** POST /v0.2/tasks/{task}/withdraw */
+  /** POST /v0.3/tasks/{task}/withdraw */
   withdraw(task: string, reason?: string): Promise<EntryAnswer> {
     return this.json('POST', `tasks/${segment(task)}/withdraw`, { json: { reason } });
   }
 
-  /** GET /v0.2/claimable: of these worker types, or of any type. */
+  /** GET /v0.3/claimable: of these worker types, or of any type. */
   claimable(types?: string[]): Promise<{ tasks: TaskView[] }> {
     return this.json('GET', 'claimable', { query: { types } });
   }
 
   // ---- sessions, claims and verdicts ------------------------------------------------------------
 
-  /** POST /v0.2/sessions */
+  /** POST /v0.3/sessions */
   openSession(): Promise<Session> {
     return this.json('POST', 'sessions');
   }
 
-  /** POST /v0.2/sessions/{id}/ping */
+  /** POST /v0.3/sessions/{id}/ping */
   ping(session: string): Promise<Session> {
     return this.json('POST', `sessions/${segment(session)}/ping`);
   }
 
-  /** DELETE /v0.2/sessions/{id} */
+  /** DELETE /v0.3/sessions/{id} */
   endSession(session: string): Promise<Session> {
     return this.json('DELETE', `sessions/${segment(session)}`);
   }
 
-  /** GET /v0.2/claims: the claims the daemon holds for callers. */
+  /** GET /v0.3/claims: the claims the daemon holds for callers. */
   claims(): Promise<{ claims: HeldClaim[] }> {
     return this.json('GET', 'claims');
   }
 
-  /** POST /v0.2/claims: claim a task, and have the daemon hold the claim, in a session or not. */
+  /** POST /v0.3/claims: claim a task, and have the daemon hold the claim, in a session or not. */
   claim(task: string, o: { leaseMs?: number; session?: string } = {}): Promise<Claimed> {
     return this.json('POST', 'claims', { json: { task, ...o } });
   }
 
-  /** POST /v0.2/claims/{claim}/renew */
+  /** POST /v0.3/claims/{claim}/renew */
   renew(claim: Hash, o: { leaseMs?: number } = {}): Promise<EntryAnswer> {
     return this.json('POST', `claims/${segment(claim)}/renew`, { json: o });
   }
 
-  /** POST /v0.2/claims/{claim}/deliver: text as JSON, a file as raw bytes. */
+  /** POST /v0.3/claims/{claim}/deliver: text as JSON, a file as raw bytes. */
   deliver(claim: Hash, output: TextOutput | FileOutput): Promise<{ delivery: Hash }> {
     const route = `claims/${segment(claim)}/deliver`;
     if (!('data' in output)) return this.json('POST', route, { json: output });
@@ -402,55 +402,55 @@ export class DaemonClient {
     return this.json('POST', route, { bytes: output.data, contentType });
   }
 
-  /** POST /v0.2/claims/{claim}/fail */
+  /** POST /v0.3/claims/{claim}/fail */
   fail(claim: Hash, reason: string): Promise<EntryAnswer> {
     return this.json('POST', `claims/${segment(claim)}/fail`, { json: { reason } });
   }
 
-  /** POST /v0.2/claims/{claim}/release */
+  /** POST /v0.3/claims/{claim}/release */
   release(claim: Hash): Promise<EntryAnswer> {
     return this.json('POST', `claims/${segment(claim)}/release`);
   }
 
-  /** POST /v0.2/deliveries/{delivery}/judge */
+  /** POST /v0.3/deliveries/{delivery}/judge */
   judge(delivery: Hash, o: JudgeOptions): Promise<EntryAnswer> {
     return this.json('POST', `deliveries/${segment(delivery)}/judge`, { json: o });
   }
 
   // ---- plans, records and blocks ----------------------------------------------------------------
 
-  /** GET /v0.2/plans */
+  /** GET /v0.3/plans */
   plans(): Promise<{ plans: PlanView[] }> {
     return this.json('GET', 'plans');
   }
 
-  /** POST /v0.2/plans */
+  /** POST /v0.3/plans */
   postPlan(o: { name: string; tasks: TaskSpec[] }): Promise<PostedPlan> {
     return this.json('POST', 'plans', { json: o });
   }
 
-  /** POST /v0.2/plans/{name}/tasks */
+  /** POST /v0.3/plans/{name}/tasks */
   addToPlan(name: string, task: TaskSpec): Promise<{ task: Hash }> {
     return this.json('POST', `plans/${segment(name)}/tasks`, { json: task });
   }
 
-  /** POST /v0.2/plans/{name}/close */
+  /** POST /v0.3/plans/{name}/close */
   closePlan(name: string): Promise<EntryAnswer> {
     return this.json('POST', `plans/${segment(name)}/close`);
   }
 
-  /** POST /v0.2/records: a record of a colony kind, `rec:<namespace>/<name>`. */
+  /** POST /v0.3/records: a record of a colony kind, `rec:<namespace>/<name>`. */
   record(kind: string, content: Record<string, unknown> = {}, o: RecordOptions = {}): Promise<EntryAnswer> {
     return this.json('POST', 'records', { json: { kind, content, to: o.to, refs: o.refs } });
   }
 
-  /** POST /v0.2/blocks: store bytes, or a string as UTF-8. */
+  /** POST /v0.3/blocks: store bytes, or a string as UTF-8. */
   putBlock(data: Uint8Array | string): Promise<StoredBlock> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
     return this.json('POST', 'blocks', { bytes, contentType: 'application/octet-stream' });
   }
 
-  /** GET /v0.2/blocks/{cid} */
+  /** GET /v0.3/blocks/{cid} */
   async getBlock(cid: string, o: { timeoutMs?: number } = {}): Promise<Uint8Array> {
     const res = await this.send('GET', `blocks/${segment(cid)}`, { query: { timeoutMs: o.timeoutMs } });
     return new Uint8Array(await res.arrayBuffer());
@@ -459,7 +459,7 @@ export class DaemonClient {
   // ---- what needs a member, following and invalid entries ---------------------------------------
 
   /**
-   * GET /v0.2/needs: what needs a member, this node's by default. With `wait`, in milliseconds, it
+   * GET /v0.3/needs: what needs a member, this node's by default. With `wait`, in milliseconds, it
    * answers once something is in it that `cursor` doesn't hold, or when `wait` passes.
    */
   needs(o: { key?: Key; wait?: number; cursor?: string } = {}): Promise<NeedsPage> {
@@ -467,7 +467,7 @@ export class DaemonClient {
   }
 
   /**
-   * GET /v0.2/entries: follow the colony's valid entries from a cursor, with a filter. With `wait`,
+   * GET /v0.3/entries: follow the colony's valid entries from a cursor, with a filter. With `wait`,
    * in milliseconds, and nothing new yet, it answers once an entry arrives, or when `wait` passes.
    */
   entries(
@@ -489,7 +489,7 @@ export class DaemonClient {
     });
   }
 
-  /** GET /v0.2/invalid */
+  /** GET /v0.3/invalid */
   invalid(): Promise<{ invalid: InvalidEntry[] }> {
     return this.json('GET', 'invalid');
   }

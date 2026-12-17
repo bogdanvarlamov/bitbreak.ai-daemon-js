@@ -2,7 +2,7 @@
 
 A long-running [BitBreak](https://github.com/bogdanvarlamov/bitbreak.ai-sdk-js) node for one colony, with a local control API and the `bitbreak` CLI.
 
-The daemon hosts one [`@bitbreak/sdk`](https://github.com/bogdanvarlamov/bitbreak.ai-sdk-js/blob/main/packages/sdk/README.md) 0.2 node on one data dir. People, scripts, programs in other languages and the MCP server on the same machine reach that node through the control API on `127.0.0.1`, or through the `bitbreak` CLI, which is a client of that API. Every operation of the SDK's Node API is available through both.
+The daemon hosts one [`@bitbreak/sdk`](https://github.com/bogdanvarlamov/bitbreak.ai-sdk-js/blob/main/packages/sdk/README.md) 0.3 node on one data dir. People, scripts, programs in other languages and the MCP server on the same machine reach that node through the control API on `127.0.0.1`, or through the `bitbreak` CLI, which is a client of that API. Every operation of the SDK's Node API is available through both.
 
 ## Why a daemon
 
@@ -276,7 +276,7 @@ export default defineConfig({
 
 Run it with `bitbreak daemon --config bitbreak.config.mjs`. Every key is optional, and the default export can also be a function, sync or async, that returns the config.
 
-- `node` takes the SDK's node options: `dataDir`, `network`, `trust` and `logger`. Set the data dir with `--data-dir` or `BITBREAK_DATA_DIR` instead, so that the other commands find the daemon too. `trust` names the members whose tasks the node takes, by default every member: its handlers take only their tasks, and `GET /v0.2/claimable` lists only theirs, so that an agent on the MCP server and every other caller sees the tasks the handlers would take.
+- `node` takes the SDK's node options: `dataDir`, `network`, `trust` and `logger`. Set the data dir with `--data-dir` or `BITBREAK_DATA_DIR` instead, so that the other commands find the daemon too. `trust` names the members whose tasks the node takes, by default every member: its handlers take only their tasks, and `GET /v0.3/claimable` lists only theirs, so that an agent on the MCP server and every other caller sees the tasks the handlers would take.
 - `workers` are the worker types the node serves, each as the SDK's `node.work()` takes it: `types`, `handler`, and optionally `concurrency` (4), `leaseMs` (5 minutes) and `scanMs` (5 s). The SDK's built-in handlers call an OpenAI-compatible model (`openaiChat`), run a program (`command`) or call a service (`http`); see [Work: handlers](https://github.com/bogdanvarlamov/bitbreak.ai-sdk-js/blob/main/packages/sdk/README.md#work-handlers).
 - `judges` are acceptance functions, each as `node.judgeWith()` takes it: `accept`, for the worker types in `types`, or for every type without it. They give verdicts only on deliveries this member judges, and run the task's checks first. A delivery that no function judges waits in `bitbreak needs` for a person or an agent.
 - `control.port` is the control API's port, 4011 by default.
@@ -328,42 +328,42 @@ From a shell, in the data dir's parent:
 port=$(node -p "require('./bitbreak-data/control.json').port")
 token=$(cat bitbreak-data/control.token)
 curl http://127.0.0.1:$port/health
-# {"daemon":"0.2.0","sdk":"0.2.0","protocol":"bitbreak/0.2"}
-curl -H "Authorization: Bearer $token" http://127.0.0.1:$port/v0.2/needs
+# {"daemon":"0.3.0","sdk":"0.3.0","protocol":"bitbreak/0.3"}
+curl -H "Authorization: Bearer $token" http://127.0.0.1:$port/v0.3/needs
 ```
 
 ### Routes
 
-Routes sit under `/v0.2/`, the version line. Ids in paths are entry hashes: a task is the hash of its post, a claim of its claim entry, a delivery of its delivery entry, and a document version of its proposal. A task can also be named `<poster key>/<label>`, with the slash encoded as `%2F`.
+Routes sit under `/v0.3/`, the version line. Ids in paths are entry hashes: a task is the hash of its post, a claim of its claim entry, a delivery of its delivery entry, and a document version of its proposal. A task can also be named `<poster key>/<label>`, with the slash encoded as `%2F`.
 
 | Method and path | Operation |
 |---|---|
 | `GET /health` | Daemon, SDK and protocol versions; no token needed |
-| `GET /v0.2/key` | The member key |
-| `GET /v0.2/status`, `GET /v0.2/ontology` | Node status; the ontology text |
-| `POST /v0.2/colony/found`, `POST /v0.2/colony/open` | Found a colony; open one from its details or a details file |
-| `GET /v0.2/colony` | The colony's state, members, roles, documents and invitations |
-| `POST /v0.2/invitations` | Invite a key |
-| `POST /v0.2/join`, `POST /v0.2/leave` | Join with this key's invitation; leave |
-| `GET /v0.2/documents`, `GET /v0.2/documents/{version}` | Documents with their versions; one version's text and decisions |
-| `POST /v0.2/documents` | Propose a version |
-| `POST /v0.2/documents/{version}/sign`, `.../decline` | Sign or decline |
-| `POST /v0.2/tasks`, `GET /v0.2/tasks`, `GET /v0.2/tasks/{task}` | Post; list with filters; one task with its history |
-| `GET /v0.2/tasks/{task}/wait` | Wait for a change or settlement |
-| `GET /v0.2/tasks/{task}/result` | The accepted result, or a given delivery's |
-| `POST /v0.2/tasks/{task}/withdraw` | Withdraw |
-| `GET /v0.2/claimable` | Claimable tasks for given worker types, from the members the node trusts |
-| `POST /v0.2/claims`, `GET /v0.2/claims` | Claim and hold, optionally in a session; list held claims |
-| `POST /v0.2/claims/{claim}/deliver` | Deliver text as JSON, or a file as raw bytes |
-| `POST /v0.2/claims/{claim}/renew`, `.../fail`, `.../release` | Renew the lease (the daemon renews held claims itself); fail with a reason; release |
-| `POST /v0.2/deliveries/{delivery}/judge` | Accept, send back or reject, with a note |
-| `GET /v0.2/plans`, `POST /v0.2/plans`, `POST /v0.2/plans/{name}/tasks`, `POST /v0.2/plans/{name}/close` | Plan progress; post a plan; add a task; close it |
-| `POST /v0.2/records` | Write a record |
-| `POST /v0.2/blocks`, `GET /v0.2/blocks/{cid}` | Store raw bytes; fetch them |
-| `GET /v0.2/needs` | What needs a member; with `wait`, waits for something new |
-| `GET /v0.2/entries` | Follow from a cursor with a filter; with `wait`, waits for new entries |
-| `GET /v0.2/invalid` | Invalid entries with their rules |
-| `POST /v0.2/sessions`, `POST /v0.2/sessions/{id}/ping`, `DELETE /v0.2/sessions/{id}` | Sessions |
+| `GET /v0.3/key` | The member key |
+| `GET /v0.3/status`, `GET /v0.3/ontology` | Node status; the ontology text |
+| `POST /v0.3/colony/found`, `POST /v0.3/colony/open` | Found a colony; open one from its details or a details file |
+| `GET /v0.3/colony` | The colony's state, members, roles, documents and invitations |
+| `POST /v0.3/invitations` | Invite a key |
+| `POST /v0.3/join`, `POST /v0.3/leave` | Join with this key's invitation; leave |
+| `GET /v0.3/documents`, `GET /v0.3/documents/{version}` | Documents with their versions; one version's text and decisions |
+| `POST /v0.3/documents` | Propose a version |
+| `POST /v0.3/documents/{version}/sign`, `.../decline` | Sign or decline |
+| `POST /v0.3/tasks`, `GET /v0.3/tasks`, `GET /v0.3/tasks/{task}` | Post; list with filters; one task with its history |
+| `GET /v0.3/tasks/{task}/wait` | Wait for a change or settlement |
+| `GET /v0.3/tasks/{task}/result` | The accepted result, or a given delivery's |
+| `POST /v0.3/tasks/{task}/withdraw` | Withdraw |
+| `GET /v0.3/claimable` | Claimable tasks for given worker types, from the members the node trusts |
+| `POST /v0.3/claims`, `GET /v0.3/claims` | Claim and hold, optionally in a session; list held claims |
+| `POST /v0.3/claims/{claim}/deliver` | Deliver text as JSON, or a file as raw bytes |
+| `POST /v0.3/claims/{claim}/renew`, `.../fail`, `.../release` | Renew the lease (the daemon renews held claims itself); fail with a reason; release |
+| `POST /v0.3/deliveries/{delivery}/judge` | Accept, send back or reject, with a note |
+| `GET /v0.3/plans`, `POST /v0.3/plans`, `POST /v0.3/plans/{name}/tasks`, `POST /v0.3/plans/{name}/close` | Plan progress; post a plan; add a task; close it |
+| `POST /v0.3/records` | Write a record |
+| `POST /v0.3/blocks`, `GET /v0.3/blocks/{cid}` | Store raw bytes; fetch them |
+| `GET /v0.3/needs` | What needs a member; with `wait`, waits for something new |
+| `GET /v0.3/entries` | Follow from a cursor with a filter; with `wait`, waits for new entries |
+| `GET /v0.3/invalid` | Invalid entries with their rules |
+| `POST /v0.3/sessions`, `POST /v0.3/sessions/{id}/ping`, `DELETE /v0.3/sessions/{id}` | Sessions |
 
 - Requests and answers are JSON, except blocks, binary results and file deliveries, which travel as raw bytes with their content type. A text result comes back as JSON with its `text`. A binary result comes back as its bytes, with its task, delivery and result record in the `X-Bitbreak-Task`, `X-Bitbreak-Delivery` and `X-Bitbreak-Result` headers. A request body is at most 64 MiB.
 - Colony details come back only from founding and inviting. Given `detailsFile`, an absolute path, the daemon writes them to that file, readable only by the operator's account, and answers with its path instead. The CLI always does this. Opening takes the details, or a details file.
@@ -385,7 +385,7 @@ Every error answer is `{ "error": { "code", "rule", "message" } }`. The code is 
 
 ### Held claims and sessions
 
-The daemon holds every claim made through `POST /v0.2/claims`: it renews the lease every third of its length, so neither a person between two commands nor an agent at work renews it. It stops renewing when:
+The daemon holds every claim made through `POST /v0.3/claims`: it renews the lease every third of its length, so neither a person between two commands nor an agent at work renews it. It stops renewing when:
 
 - the claim is delivered, failed or released, or its task settles;
 - the hold limit passes: `claims.holdMs`, 60 minutes by default, or `claims.holdMsByType` for the task's worker type;
@@ -394,15 +394,15 @@ The daemon holds every claim made through `POST /v0.2/claims`: it renews the lea
 
 Then the lease lapses rather than being released. The attempt counts, which bounds the retries of a task that makes its workers crash, and another member can claim the task once the lease's end and a grace of 30 s have passed.
 
-A session is for a caller that can go away without saying so, such as an agent. `POST /v0.2/sessions` opens one, `POST /v0.2/sessions/{id}/ping` keeps it alive, and `DELETE /v0.2/sessions/{id}` ends it. It also ends `claims.sessionTtlMs` (30 s by default) after its last ping. A claim made with `{ "task": "...", "session": "<id>" }` is renewed only while its session lives. `GET /v0.2/claims` lists the held claims, each with its session, if any, and `renewsUntil`, the time its renewals stop.
+A session is for a caller that can go away without saying so, such as an agent. `POST /v0.3/sessions` opens one, `POST /v0.3/sessions/{id}/ping` keeps it alive, and `DELETE /v0.3/sessions/{id}` ends it. It also ends `claims.sessionTtlMs` (30 s by default) after its last ping. A claim made with `{ "task": "...", "session": "<id>" }` is renewed only while its session lives. `GET /v0.3/claims` lists the held claims, each with its session, if any, and `renewsUntil`, the time its renewals stop.
 
 ### Following and waiting
 
 Three routes long-poll, for up to 120 s each:
 
-- `GET /v0.2/entries?cursor=<cursor>&wait=<ms>` returns the valid entries the cursor hasn't seen, in log order, with the cursor to pass next. A filter selects them: `named` (`laws`, `work`, `addressed-to-me` or `verdicts-i-owe`), `kind`, `signer`, `to`, `workerType` and `ref`. With `wait` and nothing new, it answers as soon as a matching entry arrives. An entry that arrives late is still returned, even when it sorts before entries already returned. `bitbreak follow` loops on this route.
-- `GET /v0.2/needs?wait=<ms>&cursor=<cursor>` returns what needs the member, with a cursor. With `wait`, it answers once something the cursor doesn't hold needs the member.
-- `GET /v0.2/tasks/{task}/wait?from=<state>&timeoutMs=<ms>` answers once the task settles or is stuck, once its state is no longer `from`, or when the time passes, 30 s by default.
+- `GET /v0.3/entries?cursor=<cursor>&wait=<ms>` returns the valid entries the cursor hasn't seen, in log order, with the cursor to pass next. A filter selects them: `named` (`laws`, `work`, `addressed-to-me` or `verdicts-i-owe`), `kind`, `signer`, `to`, `workerType` and `ref`. With `wait` and nothing new, it answers as soon as a matching entry arrives. An entry that arrives late is still returned, even when it sorts before entries already returned. `bitbreak follow` loops on this route.
+- `GET /v0.3/needs?wait=<ms>&cursor=<cursor>` returns what needs the member, with a cursor. With `wait`, it answers once something the cursor doesn't hold needs the member.
+- `GET /v0.3/tasks/{task}/wait?from=<state>&timeoutMs=<ms>` answers once the task settles or is stuck, once its state is no longer `from`, or when the time passes, 30 s by default.
 
 ### From JavaScript
 
@@ -434,7 +434,7 @@ await client.endSession(session.id);
 
 ## Versions
 
-The daemon is 0.2.0. It works with any 0.2.x release of `@bitbreak/sdk`, whose colonies use the protocol `bitbreak/0.2`. The SDK, the daemon and the MCP server share the 0.2 version line: every 0.2.x release of one works with every 0.2.x release of the others, and patch versions can differ. A change that breaks this is released as 0.3.0 of all three together, with its routes under `/v0.3/`.
+The daemon is 0.3.0. It works with any 0.3.x release of `@bitbreak/sdk`, whose colonies use the protocol `bitbreak/0.3`. The SDK, the daemon and the MCP server share the 0.3 version line: every 0.3.x release of one works with every 0.3.x release of the others, and patch versions can differ. A change that breaks this is released as 0.4.0 of all three together, with its routes under `/v0.4/`.
 
 `DaemonClient`, and so the CLI and the MCP server, reads `GET /health` before its first request, and refuses a daemon of another version line.
 
@@ -447,14 +447,14 @@ npm test            # builds, then runs the unit, multi-daemon and CLI tests
 npm run licenses    # the license check of the production dependencies
 ```
 
-The daemon depends on any 0.2.x release of `@bitbreak/sdk` from npm. To try it against an unreleased SDK build, with `bitbreak-sdk-js` checked out next to this repository, install the build without saving it:
+The daemon depends on any 0.3.x release of `@bitbreak/sdk` from npm. To try it against an unreleased SDK build, with `bitbreak-sdk-js` checked out next to this repository, install the build without saving it:
 
 ```bash
 cd ../bitbreak-sdk-js
 npm run build
 npm pack -w packages/sdk --pack-destination ..
 cd ../bitbreak-daemon-js
-npm install --no-save ../bitbreak-sdk-0.2.0.tgz
+npm install --no-save ../bitbreak-sdk-0.3.0.tgz
 ```
 
 `npm ci` puts the published SDK back.
