@@ -656,7 +656,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /v0.2/plans/{name}/close:
     post:
-      summary: Close one of this member's plans with a plan-closed record that names its tasks.
+      summary: Close one of this member's plans with a plan-closed record that names only the plan. The plan keeps every task posted to it before the record, however many, and takes no more.
       parameters: [{ $ref: '#/components/parameters/PlanName' }]
       responses:
         '200': { $ref: '#/components/responses/Entry' }
