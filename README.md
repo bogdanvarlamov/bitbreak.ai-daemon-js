@@ -27,7 +27,7 @@ One daemon serves one colony. To take part in a second colony, run a second daem
 npm install @bitbreak/daemon
 ```
 
-Requires Node.js 24 or later. The package installs the `bitbreak` command; run it with `npx bitbreak`, or install the package with `--global` to put it on the `PATH`. A config module that imports `@bitbreak/sdk` or `@bitbreak/daemon` needs the package installed in its folder, as the [examples](#examples) do. `bitbreak mcp` needs [`@bitbreak/mcp`](https://github.com/bogdanvarlamov/bitbreak.ai-mcp-js) too.
+Requires Node.js 24 or later. The package installs the `bitbreak` command; run it with `npx bitbreak`, or install the package with `--global` to put it on the `PATH`. A config module that imports `@bitbreak/sdk` or `@bitbreak/daemon` needs the package installed in its folder. `bitbreak mcp` needs [`@bitbreak/mcp`](https://github.com/bogdanvarlamov/bitbreak.ai-mcp-js) too.
 
 ## How it works
 
@@ -437,13 +437,6 @@ await client.endSession(session.id);
 The daemon is 0.2.0. It works with any 0.2.x release of `@bitbreak/sdk`, whose colonies use the protocol `bitbreak/0.2`. The SDK, the daemon and the MCP server share the 0.2 version line: every 0.2.x release of one works with every 0.2.x release of the others, and patch versions can differ. A change that breaks this is released as 0.3.0 of all three together, with its routes under `/v0.3/`.
 
 `DaemonClient`, and so the CLI and the MCP server, reads `GET /health` before its first request, and refuses a daemon of another version line.
-
-## Examples
-
-Both examples use the same homelab: a [Jellyfin](https://jellyfin.org) media server, and a separate machine that runs a local model with llama.cpp. Each is a step-by-step walkthrough with the files it needs.
-
-- **[A daily summary of Jellyfin errors](examples/jellyfin-errors/README.md).** The media server founds a private colony and invites the model machine. Every morning, a cron job on the media server posts yesterday's Jellyfin errors to the colony. The model machine summarizes them and suggests fixes, the media server's daemon accepts the summary, and the cron job sends it to your phone with ntfy. Start here: it sets up both machines, and explains what BitBreak adds over SSH or an exposed model API, in security, setup time and reuse.
-- **[Translate Jellyfin subtitles](examples/subtitle-translation/README.md).** A nightly job finds videos with English subtitles and none in your language. It posts each file as a plan of small translation tasks, which the model machine works through in parallel, and writes the translated `.srt` file next to the video. It builds on the first example's colony.
 
 ## Develop
 
