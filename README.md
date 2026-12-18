@@ -156,7 +156,7 @@ A founder who founds alone invites nobody: their own signature puts the charter 
 
 ### Invite a member
 
-Once the charter is in force, an invitation makes a member. By default the founding members may invite; the charter's `invite` rule can name others. An invitation can give a role the charter defines (`--role`), admit several keys (`--uses`), expire sooner or later (`--expires 10m`), and end the membership after a while (`--until 7d`): the inviter's node then removes the member.
+Once the charter is in force, an invitation makes a member. By default the founding members may invite; the charter's `invite` rule can name others. An invitation can give a role the charter defines (`--role`), admit several keys (`--uses`), expire sooner or later (`--expires 10m`), and end the membership after a while (`--until 7d`): the inviter's node then removes the member. `--until` counts from the invitation, not from the admission, so once it has passed the ticket admits nobody (`membership-ended`).
 
 ```bash
 # a member who may invite:

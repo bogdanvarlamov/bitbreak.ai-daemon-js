@@ -193,7 +193,7 @@ paths:
                   {
                     type: integer,
                     minimum: 0,
-                    description: "How long the membership lasts; the inviter's node removes the member after it. Defaults to no end.",
+                    description: "How long the membership lasts, counted from the invitation, not from the admission; the inviter's node removes the member after it and admits nobody under the ticket once it has passed. Defaults to no end.",
                   }
                 approval:
                   type: string

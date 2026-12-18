@@ -55,10 +55,12 @@ The colony
                                        Invite with a new ticket, written to <file>, readable only by
                                        you, or with - printed alone. The ticket admits --uses keys
                                        (1), can be redeemed until --expires (24h), and needs your
-                                       approval unless --approval auto; --until ends the membership.
-                                       --public-addr and --public-admit-addr add the addresses where
-                                       others reach this node and its admission endpoint, such as a
-                                       tunnel's. Durations: 500ms, 30s, 10m, 24h, 7d.
+                                       approval unless --approval auto; --until ends the membership,
+                                       counted from now, not from admission: once it has passed, the
+                                       ticket admits nobody. --public-addr and --public-admit-addr
+                                       add the addresses where others reach this node and its
+                                       admission endpoint, such as a tunnel's. Durations: 500ms, 30s,
+                                       10m, 24h, 7d.
   open <ticket file|-> [--name <name>] [--timeout <s>]
                                        Redeem a ticket and open its colony, waiting for the inviter's
                                        approval for up to 600 s by default. --name is how you show to
