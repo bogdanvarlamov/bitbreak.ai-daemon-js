@@ -4,12 +4,16 @@ name: Release
 # entry to CHANGELOG.md. On main, this workflow stages the committed version on npm with provenance
 # when npm doesn't have it yet (scripts/stage-publish.mjs), without changing the version. A
 # maintainer approves it with 2FA on npmjs.com (Staged Packages tab) before it goes live. After
-# approving, run this workflow again (Run workflow, dry_run off): it tags the commit npm published
-# and creates the tag's GitHub Release, with the version's CHANGELOG.md entry as its notes.
+# approving, the daily scheduled run tags the commit npm published and creates the tag's GitHub
+# Release, with the version's CHANGELOG.md entry as its notes. To tag at once, run this workflow
+# again (Run workflow, dry_run off).
 # Needs the NPM_TOKEN secret: a granular token with stage-only write access to @bitbreak.
 on:
   push:
     branches: [main]
+  # Once a day, tag and release the versions approved on npm since the last run.
+  schedule:
+    - cron: '23 6 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -20,7 +24,26 @@ on:
 concurrency: release-${{ github.ref }}
 
 jobs:
+  # The daily run: tag and release the versions that are live on npm. No build, tests or staging.
+  tag:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # git tags and GitHub Releases
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Tag and release the versions that are live on npm
+        run: node scripts/stage-publish.mjs --tag-only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
   release:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: write # git tags and GitHub Releases

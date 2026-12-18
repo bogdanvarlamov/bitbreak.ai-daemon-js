@@ -5,6 +5,7 @@
 // publishing because the NPM_TOKEN is stage-only: it can run `npm stage publish` but not `npm publish`.
 //   node scripts/stage-publish.mjs            stage; tag and release the versions that have been approved
 //   node scripts/stage-publish.mjs --dry-run  show what it would do; no staging, tags or releases
+//   node scripts/stage-publish.mjs --tag-only only tag and release the versions that are live; never stage
 //
 // For each package, in dependency order:
 //   live on npm      -> approved. Create whichever is missing: the git tag <name>@<version> on the
@@ -23,6 +24,7 @@ import path from 'node:path';
 const PACKAGES = ['.'];
 const MIN_NPM = [11, 15, 0];
 const dryRun = process.argv.includes('--dry-run');
+const tagOnly = process.argv.includes('--tag-only');
 const isWindows = process.platform === 'win32';
 
 // npm is a .cmd script on Windows and needs a shell there. git and gh don't, so they get their
@@ -154,7 +156,7 @@ const parts = npmVersion.split('.').map(Number);
 const tooOld =
   parts[0] < MIN_NPM[0] ||
   (parts[0] === MIN_NPM[0] && (parts[1] < MIN_NPM[1] || (parts[1] === MIN_NPM[1] && parts[2] < MIN_NPM[2])));
-if (tooOld) {
+if (tooOld && !tagOnly) {
   console.error(`npm ${npmVersion} has no "npm stage". Staged publishing needs npm ${MIN_NPM.join('.')} or later.`);
   process.exit(1);
 }
@@ -176,6 +178,10 @@ for (const dir of PACKAGES) {
       failed = true;
       console.error(`${id}: ${err.message}`);
     }
+    continue;
+  }
+  if (tagOnly) {
+    console.log(`${id}: not live on npm yet, nothing to tag`);
     continue;
   }
 
