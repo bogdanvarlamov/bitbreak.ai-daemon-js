@@ -1,5 +1,5 @@
-// Files only the operator's account may read: the control token, and details files that hold a
-// colony's secrets.
+// Files only the operator's account may read: the control token, and ticket files, which hold a
+// ticket's secret.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

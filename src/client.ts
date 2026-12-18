@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   versionLine,
+  type AdmissionRequestView,
   type BitbreakErrorCode,
   type ColonyView,
   type DocumentView,
@@ -83,40 +84,62 @@ export interface EntryAnswer {
 
 export interface FoundRequest {
   name: string;
-  /** Admit only nodes that hold the colony's network key. Defaults to false: the public network. */
-  private?: boolean;
-  /** Encrypt the colony's entries and blocks with this password. */
-  password?: string;
   /**
-   * Have the daemon write the details to this file, readable only by the operator's account, and
-   * answer with its path instead. A relative path is resolved against this process's directory.
+   * Members only may connect to the colony's nodes, and the bodies of its entries and its blocks are
+   * sealed with content keys. Defaults to false: a public colony, which anyone can connect to and read.
    */
-  detailsFile?: string;
+  private?: boolean;
 }
 
 export interface FoundAnswer {
   colony: ColonyView;
-  /** The colony details, when no details file was named. */
-  details?: string;
-  /** The details file's absolute path. */
-  detailsFile?: string;
 }
 
 export interface OpenRequest {
-  /** The colony details, or */
-  details?: string;
-  /** the file that holds them. A relative path is resolved against this process's directory. */
-  detailsFile?: string;
-  /** How long to wait for the colony's nodes. Defaults to 30000. */
+  /** The ticket, or */
+  ticket?: string;
+  /** the file that holds it. A relative path is resolved against this process's directory. */
+  ticketFile?: string;
+  /** How this member shows to the inviter while it waits for approval. */
+  name?: string;
+  /**
+   * How long to wait for the inviter to approve the admission, at most MAX_WAIT_MS (120000), which is
+   * the default. Still pending then: `wrong_state` (`admission-pending`); calling open() again goes on
+   * waiting.
+   */
+  approvalTimeoutMs?: number;
+  /** How long to wait for the colony's nodes once admitted. Defaults to 30000. */
   timeoutMs?: number;
+}
+
+export interface InviteRequest {
+  /** A role the charter defines, which the members admitted with the ticket hold. */
+  role?: string;
+  /** How many keys the ticket admits. Defaults to 1. */
+  uses?: number;
+  /** How long the ticket can be redeemed, by the inviter's clock. Defaults to 24 h. */
+  expiresInMs?: number;
+  /** How long the membership lasts; the inviter's node removes the member after it. Defaults to no end. */
+  untilInMs?: number;
+  /** `auto` admits every valid request at once; `manual` waits for admit(). Defaults to `manual`. */
+  approval?: 'auto' | 'manual';
+  /** Addresses where other nodes reach this node, such as a tunnel's. */
+  publicAddrs?: string[];
+  /** Addresses where ticket holders reach this node's admission endpoint. */
+  publicAdmitAddrs?: string[];
+  /**
+   * Have the daemon write the ticket to this file, readable only by the operator's account, and
+   * answer with its path instead. A relative path is resolved against this process's directory.
+   */
+  ticketFile?: string;
 }
 
 export interface InviteAnswer {
   invitation: Hash;
-  /** The colony details to pass to the key's operator, when no details file was named. */
-  details?: string;
-  /** The details file's absolute path. */
-  detailsFile?: string;
+  /** The ticket to pass to the person invited, when no ticket file was named. It holds a secret. */
+  ticket?: string;
+  /** The ticket file's absolute path. */
+  ticketFile?: string;
 }
 
 /** A claim's answer: the claim, its task, the accepted results of the task's inputs, and the held claim. */
@@ -244,12 +267,12 @@ export class DaemonClient {
 
   /** POST /v0.3/colony/found */
   found(o: FoundRequest): Promise<FoundAnswer> {
-    return this.json('POST', 'colony/found', { json: { ...o, detailsFile: absolute(o.detailsFile) } });
+    return this.json('POST', 'colony/found', { json: o });
   }
 
-  /** POST /v0.3/colony/open: open a colony from its details or a details file. */
+  /** POST /v0.3/colony/open: redeem a ticket, or a ticket file, and open its colony. */
   open(o: OpenRequest): Promise<{ colony: ColonyView }> {
-    return this.json('POST', 'colony/open', { json: { ...o, detailsFile: absolute(o.detailsFile) } });
+    return this.json('POST', 'colony/open', { json: { ...o, ticketFile: absolute(o.ticketFile) } });
   }
 
   /** GET /v0.3/colony */
@@ -259,9 +282,34 @@ export class DaemonClient {
 
   // ---- membership -------------------------------------------------------------------------------
 
-  /** POST /v0.3/invitations */
-  invite(key: Key, o: { detailsFile?: string } = {}): Promise<InviteAnswer> {
-    return this.json('POST', 'invitations', { json: { key, detailsFile: absolute(o.detailsFile) } });
+  /** POST /v0.3/invitations: write an invitation, and answer with its ticket or the ticket file's path. */
+  invite(o: InviteRequest = {}): Promise<InviteAnswer> {
+    return this.json('POST', 'invitations', { json: { ...o, ticketFile: absolute(o.ticketFile) } });
+  }
+
+  /** POST /v0.3/invitations/{invitation}/revoke: revoke one of this member's invitations. */
+  uninvite(invitation: Hash): Promise<EntryAnswer> {
+    return this.json('POST', `invitations/${segment(invitation)}/revoke`);
+  }
+
+  /** GET /v0.3/admissions: the admission requests waiting for this member's approval. */
+  admissions(): Promise<{ admissions: AdmissionRequestView[] }> {
+    return this.json('GET', 'admissions');
+  }
+
+  /** POST /v0.3/admissions/{request}/admit */
+  admit(request: string): Promise<EntryAnswer> {
+    return this.json('POST', `admissions/${segment(request)}/admit`);
+  }
+
+  /** POST /v0.3/admissions/{request}/refuse */
+  refuse(request: string): Promise<{ request: string }> {
+    return this.json('POST', `admissions/${segment(request)}/refuse`);
+  }
+
+  /** POST /v0.3/members/{key}/remove: remove a member, or a key admitted that hasn't joined. */
+  remove(key: Key, o: { reason?: string } = {}): Promise<EntryAnswer> {
+    return this.json('POST', `members/${segment(key)}/remove`, { json: o });
   }
 
   /** POST /v0.3/join */

@@ -9,7 +9,7 @@ import { after, before, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { LEASE_GRACE_MS } from '@bitbreak/sdk';
 import { startDaemon, type RunningDaemon } from '../src/index.js';
-import { call, ok, refused, testConfig, tmpDir, until } from './helpers.js';
+import { bringIn, call, ok, refused, testConfig, tmpDir, until } from './helpers.js';
 
 /** The shortest lease the SDK takes, so that renewals show quickly. */
 const LEASE = 1000;
@@ -35,15 +35,7 @@ describe('held claims on real daemons', { concurrency: false }, () => {
       testConfig(path.join(dir, 'b'), { claims: { holdMsByType: { short: HOLD }, sessionTtlMs: TTL } }, 'b'),
     );
     await ok(post(a, 'colony/found', { name: 'held', private: true }));
-    const { details } = await ok(post(a, 'invitations', { key: b.node.key }));
-    await ok(post(b, 'colony/open', { details }));
-    await until(async () => (await ok(get(b, 'needs'))).invitation, 30000, 'B to see its invitation');
-    await ok(post(b, 'join'));
-    await until(
-      async () => (await ok(get(a, 'colony'))).foundingMembers.includes(b.node.key),
-      30000,
-      'A to see B join',
-    );
+    await bringIn(a, b);
   });
   after(async () => {
     await Promise.all([a?.stop(), b?.stop()]);

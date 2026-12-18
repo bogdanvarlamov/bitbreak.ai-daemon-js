@@ -1,13 +1,13 @@
 // Following with late entries (5.1), on two daemons. A node cut off from the other keeps writing.
 // Once it reconnects, the other daemon receives its entry late, and the entry sorts before one that
-// daemon's followers were given already. GET /v0.3/entries still returns it: to a long poll waiting
+// daemon's followers were given already. GET /entries still returns it: to a long poll waiting
 // from the cursor past that entry, and to a cursor taken before the cut. bitbreak follow, running all
 // along, prints it once it arrives.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startDaemon, type RunningDaemon } from '../src/index.js';
-import { call, ok, spawnCli, testConfig, tmpDir, until } from './helpers.js';
+import { bringIn, call, ok, spawnCli, testConfig, tmpDir, until } from './helpers.js';
 
 const T = { timeout: 180000 };
 
@@ -26,17 +26,26 @@ const DENY_ALL = {
 /** The libp2p node under a daemon's SDK node, from the SDK's internals, as the SDK's own late-entries test reaches it. */
 const libp2pOf = (d: RunningDaemon) => (d.node as any).held.peer.ipfs.libp2p;
 
+/** The membership gate's checks a cut-off node had, to put back on reconnect. */
+const saved = new Map<RunningDaemon, Record<string, unknown>>();
+
 /** Cut a daemon's node off: close its connections and refuse new ones, until reconnect(). It keeps writing to its log. */
 async function cutOff(d: RunningDaemon) {
   const libp2p = libp2pOf(d);
-  Object.assign(libp2p.components.connectionGater, DENY_ALL);
+  const gater = libp2p.components.connectionGater;
+  saved.set(d, Object.fromEntries(Object.keys(DENY_ALL).map((k) => [k, gater[k]])));
+  Object.assign(gater, DENY_ALL);
   await Promise.all(libp2p.getPeers().map((p: unknown) => libp2p.hangUp(p)));
 }
 
-/** Let a cut-off node connect again. It redials the addresses in its colony details on its own. */
+/** Let a cut-off node connect again, under its membership gate. It redials the colony's nodes on its own. */
 function reconnect(d: RunningDaemon) {
   const gater = libp2pOf(d).components.connectionGater;
-  for (const k of Object.keys(DENY_ALL)) delete gater[k];
+  for (const [k, check] of Object.entries(saved.get(d) ?? {})) {
+    if (check === undefined) delete gater[k];
+    else gater[k] = check;
+  }
+  saved.delete(d);
 }
 
 /** bitbreak follow --filter work --json, running: the hashes of the entries it printed, in order. */
@@ -65,15 +74,7 @@ describe('following late entries', { concurrency: false }, () => {
       startDaemon(testConfig(path.join(dir, 'n'), {}, 'n')),
     ]);
     await ok(post(b, 'colony/found', { name: 'late', private: true }));
-    const { details } = await ok(post(b, 'invitations', { key: n.node.key }));
-    await ok(post(n, 'colony/open', { details }));
-    await until(async () => (await ok(get(n, 'needs'))).invitation, 30000, 'N to see its invitation');
-    await ok(post(n, 'join'));
-    await until(
-      async () => (await ok(get(b, 'colony'))).foundingMembers.includes(n.node.key),
-      30000,
-      'B to see N join',
-    );
+    await bringIn(b, n);
   });
   after(async () => {
     following?.stop();

@@ -1,23 +1,25 @@
-// The CLI end to end, against real daemons and fake ones (9.2). Details files are readable only by
-// the operator's account, also when the file was readable by others before, and their secrets reach
-// no output. Refusals exit with 1 and print the control API's code and rule, and the API answers the
+// The CLI end to end, against real daemons and fake ones (9.2). Ticket files are readable only by
+// the operator's account, also when the file was readable by others before, and their tickets and
+// secrets reach no output. open waits for the inviter's approval and exits with 2 while it is pending. Refusals exit with 1 and print the control API's code and rule, and the API answers the
 // codes the route tests don't reach with their statuses. A wrong token and a second daemon on a data
 // dir are refused. The version check refuses a daemon of another version line before anything else.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { formatColonyDetails, parseColonyDetails } from '@bitbreak/sdk';
-import { CONTROL_FILE, DAEMON_VERSION, TOKEN_FILE, startDaemon, type RunningDaemon } from '../src/index.js';
+import { formatTicket, parseTicket } from '@bitbreak/sdk';
+import { API_PREFIX, CONTROL_FILE, DAEMON_VERSION, TOKEN_FILE, startDaemon, type RunningDaemon } from '../src/index.js';
 import {
   assertPrivate,
   call,
   cli,
   cliError,
   cliJson,
+  holdsContentKey,
   ok,
   refused,
   testConfig,
@@ -44,11 +46,10 @@ function widen(file: string) {
   }
 }
 
-/** The secrets in a details file: the details, the network key and the password. */
+/** The secrets in a ticket file: the ticket, and the ticket key's secret in it. */
 function secretsOf(file: string): string[] {
   const text = fs.readFileSync(file, 'utf8').trim();
-  const d = parseColonyDetails(text);
-  return [text, d.networkKey, d.password].filter((s): s is string => !!s);
+  return [text, parseTicket(text).secret];
 }
 
 function assertNoSecrets(run: CliRun, secrets: string[]) {
@@ -71,85 +72,134 @@ describe('the CLI against real daemons', { concurrency: false }, () => {
     await Promise.all([a?.stop(), b?.stop()]);
   });
 
-  test('details files are readable only by the operator, and their secrets reach no output', T, async () => {
-    const nowhere = path.join(dir, 'nowhere', 'colony.details');
-    await cliError(a.dataDir, ['found', 'secrets', '--details', nowhere], 'bad_request', 'invalid-details-file');
-    assert.equal((await ok(get(a, 'status'))).colony, null, 'a details file it cannot write stops the founding');
+  test('ticket files are readable only by the operator, and their secrets reach no output', T, async () => {
+    for (const gone of [['--password'], ['--details', path.join(dir, 'x.details')]])
+      await cliError(a.dataDir, ['found', 'secrets', ...gone], 'bad_request');
+    const founded = await cliJson(a.dataDir, ['found', 'secrets', '--private']);
+    assert.deepEqual(Object.keys(founded), ['colony']);
+    assert.equal(founded.colony.private, true);
 
-    const file = path.join(dir, 'secrets.details');
+    const nowhere = path.join(dir, 'nowhere', 'b.ticket');
+    await cliError(a.dataDir, ['invite', '--ticket', nowhere], 'bad_request', 'invalid-ticket-file');
+    await cliError(a.dataDir, ['invite'], 'bad_request');
+    for (const [option, value] of [
+      ['--approval', 'sometimes'],
+      ['--expires', '10x'],
+      ['--until', 'soon'],
+      ['--uses', '0'],
+    ])
+      await cliError(a.dataDir, ['invite', '--ticket', '-', option, value], 'bad_request');
+    assert.deepEqual((await ok(get(a, 'colony'))).invitations, [], 'a refused invite writes no invitation');
+
+    const file = path.join(dir, 'b.ticket');
     fs.writeFileSync(file, 'old');
     widen(file);
-    const founded = await cli(a.dataDir, ['found', 'secrets', '--details', file, '--private', '--password', '--json'], {
-      input: 'open sesame\n',
-    });
-    assert.equal(founded.code, 0, founded.stderr);
-    assert.deepEqual(Object.keys(JSON.parse(founded.stdout)).sort(), ['colony', 'detailsFile']);
+    const invited = await cli(a.dataDir, ['invite', '--ticket', file, '--expires', '1h', '--uses', '1']);
+    assert.equal(invited.code, 0, invited.stderr);
+    assert.match(invited.stdout, /^invitation \w+\r?\n/);
+    assert.ok(invited.stdout.includes(`the ticket is in ${file}, readable only by you`), invited.stdout);
     assertPrivate(file);
     const secrets = secretsOf(file);
-    assert.equal(secrets.length, 3, 'the details hold a network key and a password');
-    assertNoSecrets(founded, secrets);
+    assertNoSecrets(invited, secrets);
+    for (const args of [['colony'], ['colony', '--json'], ['needs', '--json']]) {
+      const r = await cli(a.dataDir, args);
+      assert.equal(r.code, 0, r.stderr);
+      assertNoSecrets(r, secrets);
+    }
+    const shown = (await cli(a.dataDir, ['colony'])).stdout;
+    assert.match(shown, /network: private \(members only, bodies sealed with content keys\)/);
+    assert.match(
+      shown,
+      /invitations with uses left:\r?\n {2}\w+ by \w+, as a founding member: 1 of 1 use left, expires /,
+    );
 
-    const invitation = path.join(dir, 'b.details');
-    fs.writeFileSync(invitation, 'old');
-    widen(invitation);
-    const invited = await cli(a.dataDir, ['invite', b.node.key, '--details', invitation]);
-    assert.equal(invited.code, 0, invited.stderr);
-    assert.ok(invited.stdout.includes(`the details are in ${invitation}, readable only by you`), invited.stdout);
-    assertPrivate(invitation);
-    assertNoSecrets(invited, secretsOf(invitation));
-    const colony = await cli(a.dataDir, ['colony', '--json']);
-    assert.equal(colony.code, 0, colony.stderr);
-    assertNoSecrets(colony, secrets);
+    const printed = await cli(a.dataDir, ['invite', '--ticket', '-', '--approval', 'auto']);
+    assert.equal(printed.code, 0, printed.stderr);
+    assert.match(printed.stdout, /^bitbreak-invite:\S+\r?\n$/, '--ticket - prints the ticket alone');
+    const both = await cliJson(a.dataDir, ['invite', '--ticket', '-']);
+    assert.deepEqual(Object.keys(both).sort(), ['invitation', 'ticket']);
+    assert.match((await cli(a.dataDir, ['uninvite', both.invitation])).stdout, /^revoked invitation \w+: entry \w+/);
   });
 
   test(
-    'refusals exit with 1 and print the code and rule, and the API answers them with their statuses',
+    'open waits for approval and exits with 2 while pending; refusals exit with 1 and print the code and rule',
     T,
     async () => {
       await cliError(b.dataDir, ['colony'], 'no_colony');
-      const real = parseColonyDetails(fs.readFileSync(path.join(dir, 'b.details'), 'utf8'));
-      const variant = (o: Partial<typeof real>) => formatColonyDetails({ ...real, ...o });
-      const detailsFile = (name: string, details: string) => {
+      const ticketFile = path.join(dir, 'b.ticket');
+      const real = parseTicket(fs.readFileSync(ticketFile, 'utf8'));
+      const writeFile = (name: string, text: string) => {
         const f = path.join(dir, name);
-        fs.writeFileSync(f, details);
+        fs.writeFileSync(f, text);
         return f;
       };
-      const otherProtocol = variant({ protocol: 'bitbreak/0.1' });
-      await refused(post(b, 'colony/open', { details: otherProtocol }), 422, 'unsupported_protocol');
+      const otherProtocol = formatTicket({ ...real, protocol: 'bitbreak/0.1' });
+      await refused(post(b, 'colony/open', { ticket: otherProtocol }), 422, 'unsupported_protocol');
       await cliError(
         b.dataDir,
-        ['open', detailsFile('other-protocol.details', otherProtocol)],
+        ['open', writeFile('other-protocol.ticket', otherProtocol)],
         'unsupported_protocol',
         'unsupported-protocol',
       );
-      await refused(
-        post(b, 'colony/open', { details: variant({ password: 'not the words' }) }),
-        422,
-        'wrong_password',
-        'wrong-password',
-      );
-      await cliError(
-        b.dataDir,
-        ['open', detailsFile('no-password.details', variant({ password: undefined }))],
-        'wrong_password',
-        'password-required',
-      );
+      await cliError(b.dataDir, ['open', writeFile('empty.ticket', '\n')], 'bad_request');
+      await cliError(b.dataDir, ['open', writeFile('garbage.ticket', 'garbage')], 'bad_request', 'invalid-ticket');
       assert.equal((await ok(get(b, 'status'))).colony, null, 'a refused open leaves no colony');
 
-      assert.equal((await cli(b.dataDir, ['open', path.join(dir, 'b.details')])).code, 0);
-      await until(async () => (await ok(get(b, 'needs'))).invitation, 30000, 'B to see its invitation');
+      const request = crypto
+        .createHash('sha256')
+        .update(`${real.invitation}\n${b.node.key}`)
+        .digest('hex')
+        .slice(0, 12);
+      const pending = await cli(b.dataDir, ['open', ticketFile, '--name', 'Bee', '--timeout', '0', '--json']);
+      assert.equal(pending.code, 2, pending.stderr);
+      assert.equal(pending.stdout, '');
+      assert.ok(
+        pending.stderr.includes(`admission request ${request}, for your member key ${b.node.key}`),
+        pending.stderr,
+      );
+      const line = pending.stderr.split(/\r?\n/).find((l) => l.startsWith('{"error"'));
+      assert.deepEqual(
+        [JSON.parse(line!).error.code, JSON.parse(line!).error.rule],
+        ['wrong_state', 'admission-pending'],
+      );
+      assertNoSecrets(pending, secretsOf(ticketFile));
+      const needs = await cliJson(a.dataDir, ['needs']);
+      assert.deepEqual(
+        needs.admissions.map((r: any) => [r.id, r.key, r.name]),
+        [[request, b.node.key, 'Bee']],
+      );
+      const listed = await cli(a.dataDir, ['needs']);
+      assert.ok(
+        listed.stdout.includes(`  ${request}  "Bee", key ${b.node.key}, invitation ${real.invitation}`),
+        listed.stdout,
+      );
+      assert.match(
+        (await cli(a.dataDir, ['admit', request])).stdout,
+        new RegExp(`^admitted request ${request}: entry`),
+      );
+      const opened = await cli(b.dataDir, ['open', '-'], { input: fs.readFileSync(ticketFile, 'utf8') });
+      assert.equal(opened.code, 0, opened.stderr);
+      assert.match(opened.stdout, /^opened private colony "secrets" \(founding\), with 1 member/);
+      assertNoSecrets(opened, secretsOf(ticketFile));
+
+      await until(async () => (await ok(get(b, 'needs'))).admission, 30000, 'B to see its admission');
+      assert.match(
+        (await cli(b.dataDir, ['needs'])).stdout,
+        /^your admission \w+, from \w+, as a founding member: join/,
+      );
       assert.equal((await cli(b.dataDir, ['join'])).code, 0);
       await until(
         async () => (await ok(get(a, 'colony'))).foundingMembers.includes(b.node.key),
         30000,
         'A to see B join',
       );
+      await until(() => holdsContentKey(b), 30000, 'B to hold a content key');
 
       const badRules = '# Charter\n\n```json bitbreak-rules\n{ "invite": "everyone" }\n```\n';
       await refused(post(a, 'documents', { kind: 'charter', text: badRules }), 422, 'invalid_rules', 'invalid-rules');
       await cliError(
         a.dataDir,
-        ['propose', 'charter', detailsFile('bad-charter.md', badRules)],
+        ['propose', 'charter', writeFile('bad-charter.md', badRules)],
         'invalid_rules',
         'invalid-rules',
       );
@@ -185,9 +235,9 @@ describe('the CLI against real daemons', { concurrency: false }, () => {
       await cliError(a.dataDir, ['plan', 'add', 'nothing', '-'], 'invalid_reference', 'unknown-plan', {
         input: JSON.stringify({ label: 'x', instructions: 'x' }),
       });
-      const again = path.join(dir, 'again.details');
-      await cliError(a.dataDir, ['found', 'again', '--details', again], 'colony_mismatch');
-      assert.ok(!fs.existsSync(again), 'a refused found writes no details file');
+      await cliError(a.dataDir, ['found', 'again'], 'colony_mismatch');
+      await cliError(a.dataDir, ['admit', 'nothere'], 'not_found', 'unknown-request');
+      await cliError(b.dataDir, ['remove', b.node.key], 'wrong_state', 'use-leave');
       await cliError(a.dataDir, ['frobnicate'], 'bad_request');
 
       const text = await cli(a.dataDir, ['task', 'nothere1']);
@@ -199,7 +249,6 @@ describe('the CLI against real daemons', { concurrency: false }, () => {
       );
     },
   );
-
   test('a CLI with a wrong token, and a second daemon on a data dir, are refused', T, async () => {
     const stale = tmpDir('cli-stale');
     fs.copyFileSync(path.join(a.dataDir, CONTROL_FILE), path.join(stale, CONTROL_FILE));
@@ -249,7 +298,7 @@ describe('the version check, through the CLI', () => {
 
   test('refuses a daemon of another version line, or one that reports none, before it sends anything else', async () => {
     const otherLine = `${major}.${Number(minor) + 1}.0`;
-    const other = await fakeDaemon(versions(otherLine), { 'GET /v0.3/tasks': { tasks: [] } });
+    const other = await fakeDaemon(versions(otherLine), { [`GET /${API_PREFIX}/tasks`]: { tasks: [] } });
     const err = await cliError(other.dataDir, ['tasks'], 'version_mismatch', 'version-line');
     assert.ok(err.message.includes(otherLine) && err.message.includes(DAEMON_VERSION), err.message);
     assert.deepEqual(
@@ -264,9 +313,9 @@ describe('the version check, through the CLI', () => {
   });
 
   test('works with a daemon of its own line and another patch', async () => {
-    const same = await fakeDaemon(versions(`${major}.${minor}.99`), { 'GET /v0.3/tasks': { tasks: [] } });
+    const same = await fakeDaemon(versions(`${major}.${minor}.99`), { [`GET /${API_PREFIX}/tasks`]: { tasks: [] } });
     assert.deepEqual(await cliJson(same.dataDir, ['tasks']), { tasks: [] });
-    assert.deepEqual(same.seen, ['GET /health', 'GET /v0.3/tasks']);
+    assert.deepEqual(same.seen, ['GET /health', `GET /${API_PREFIX}/tasks`]);
     assert.deepEqual(same.tokens, [undefined, 'Bearer the-token']);
   });
 });

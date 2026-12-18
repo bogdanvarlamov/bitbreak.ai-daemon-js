@@ -34,7 +34,7 @@ export const ERROR_STATUS: Readonly<Record<string, number>> = {
   checks_failed: 422,
   invalid_rules: 422,
   unsupported_protocol: 422,
-  wrong_password: 422,
+  no_content_key: 422,
 };
 
 /** The code of an error the control API doesn't know, which it answers with 500. */

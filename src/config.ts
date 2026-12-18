@@ -1,6 +1,6 @@
 // Daemon configuration: an optional config module and BITBREAK_* environment variables. Where both
-// set something, the environment variable wins. A colony's network key and password never come
-// from here: found and open write them into the data dir.
+// set something, the environment variable wins. No secret comes from here: the node makes its keys
+// in the data dir, and tickets travel as files or on stdin.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -75,6 +75,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): DaemonConfi
   if (tcpPort !== undefined) network.tcpPort = tcpPort;
   const wsPort = int('WS_PORT');
   if (wsPort !== undefined) network.wsPort = wsPort;
+  const admitTcpPort = int('ADMIT_TCP_PORT');
+  if (admitTcpPort !== undefined) network.admitTcpPort = admitTcpPort;
+  const admitWsPort = int('ADMIT_WS_PORT');
+  if (admitWsPort !== undefined) network.admitWsPort = admitWsPort;
   const mdns = flag('MDNS');
   if (mdns !== undefined) network.mdns = mdns;
   const bootstrap = list('BOOTSTRAP');

@@ -3,6 +3,7 @@
 // Daemon Client. `bitbreak daemon` runs the daemon, `bitbreak mcp` the MCP server, and `bitbreak key`
 // works without a daemon. Commands print readable text, or JSON with --json, and exit with 0 when
 // done, 1 on an error, 2 when the outcome isn't known yet, and 3 when it won't be done (6.5).
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,10 +11,12 @@ import { parseArgs } from 'node:util';
 import {
   BitbreakError,
   createNode,
+  parseTicket,
   silentLogger,
   type ColonyView,
   type DocumentView,
   type EntryView,
+  type MemberInfo,
   type NamedFilter,
   type TaskQuery,
   type TaskStateName,
@@ -22,7 +25,14 @@ import {
   type VersionView,
 } from '@bitbreak/sdk';
 import { MAX_WAIT_MS } from './api.js';
-import { DaemonClient, DaemonClientError, resolveDataDir, type Claimed, type NeedsPage } from './client.js';
+import {
+  DaemonClient,
+  DaemonClientError,
+  resolveDataDir,
+  type Claimed,
+  type InviteRequest,
+  type NeedsPage,
+} from './client.js';
 import { configFromEnv, loadConfigFile, mergeConfig } from './config.js';
 import { startDaemon } from './daemon.js';
 import { DaemonError } from './errors.js';
@@ -37,14 +47,29 @@ The member and its daemon
   mcp                                  Run the MCP server (needs @bitbreak/mcp installed).
 
 The colony
-  found <name> --details <file> [--private] [--password]
-                                       Found a colony and write its details to <file>, readable only by
-                                       you. --password prompts for a password that encrypts the colony.
-  open <details file>                  Open a colony from a details file.
-  invite <key> --details <file>        Invite a key, and write the details to pass on to <file>.
-  join [--name <name>]                 Join with this key's invitation.
+  found <name> [--private]             Found a colony. A private colony's nodes connect only to members,
+                                       and seal the bodies of its entries and its blocks with content
+                                       keys. A public colony's anyone can connect to and read.
+  invite --ticket <file|-> [--role <role>] [--uses <n>] [--expires <duration>] [--until <duration>]
+         [--approval auto|manual] [--public-addr <multiaddr>]... [--public-admit-addr <multiaddr>]...
+                                       Invite with a new ticket, written to <file>, readable only by
+                                       you, or with - printed alone. The ticket admits --uses keys
+                                       (1), can be redeemed until --expires (24h), and needs your
+                                       approval unless --approval auto; --until ends the membership.
+                                       --public-addr and --public-admit-addr add the addresses where
+                                       others reach this node and its admission endpoint, such as a
+                                       tunnel's. Durations: 500ms, 30s, 10m, 24h, 7d.
+  open <ticket file|-> [--name <name>] [--timeout <s>]
+                                       Redeem a ticket and open its colony, waiting for the inviter's
+                                       approval for up to 600 s by default. --name is how you show to
+                                       the inviter while it decides.
+  admit <request>                      Admit a waiting admission request, from bitbreak needs.
+  refuse <request>                     Refuse a waiting admission request.
+  join [--name <name>]                 Join with this key's admission.
+  remove <key> [--reason <text>]       Remove a member, or an admitted key that hasn't joined.
+  uninvite <invitation>                Revoke one of your invitations, so its ticket admits nobody more.
   leave                                Stop being a member.
-  colony                               The colony's state, members and roles.
+  colony                               The colony's state, members, roles and invitations.
 
 Documents
   docs [kind]                          Documents and their versions.
@@ -73,7 +98,8 @@ Tasks and plans (a task is its id, or <poster key>/<label>)
   withdraw <task> [--reason <text>]    Withdraw a task you posted.
 
 Reading and waiting
-  needs                                What needs you: tasks, verdicts, signatures, your invitation.
+  needs                                What needs you: tasks, verdicts, signatures, your admission, and
+                                       admission requests waiting for your approval.
   wait <task> [--timeout <s>]          Wait until the task is accepted, rejected, withdrawn or stuck,
                                        for up to 600 s by default.
   results <task> [--out <file>] [--delivery <id>]
@@ -94,7 +120,8 @@ Every command takes
 Exit codes
   0  Done. For wait and results: the task is accepted.
   1  An error.
-  2  Not known yet: wait timed out, or results has no accepted result yet.
+  2  Not known yet: wait timed out, results has no accepted result yet, or open still waits for
+     the inviter's approval.
   3  It won't be done: the task was rejected or withdrawn, or is stuck.
 `;
 
@@ -103,15 +130,25 @@ export const EXIT = { done: 0, error: 1, notYet: 2, wontBeDone: 3 } as const;
 
 /** How long `bitbreak wait` waits when it isn't told. */
 const DEFAULT_WAIT_S = 600;
+/** How long `bitbreak open` waits for the inviter's approval when it isn't told. */
+const DEFAULT_APPROVAL_S = 600;
+/** Milliseconds per duration unit. */
+const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
 const OPTIONS = {
   'data-dir': { type: 'string' },
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   config: { type: 'string' },
-  details: { type: 'string' },
   private: { type: 'boolean' },
-  password: { type: 'boolean' },
+  ticket: { type: 'string' },
+  role: { type: 'string' },
+  uses: { type: 'string' },
+  expires: { type: 'string' },
+  until: { type: 'string' },
+  approval: { type: 'string' },
+  'public-addr': { type: 'string', multiple: true },
+  'public-admit-addr': { type: 'string', multiple: true },
   name: { type: 'string' },
   replaces: { type: 'string' },
   reason: { type: 'string' },
@@ -284,23 +321,50 @@ function claimText(a: Claimed): string[] {
   return lines;
 }
 
+const asWhat = (as: 'founding' | 'member', role: string | null) =>
+  `as ${as === 'founding' ? 'a founding member' : 'a member'}${role ? `, role ${role}` : ''}`;
+
 function colonyText(v: ColonyView): string[] {
+  const now = Date.now();
+  const rolesOf = (key: string) =>
+    Object.entries(v.roles)
+      .filter(([, keys]) => keys.includes(key))
+      .map(([role]) => role);
+  const memberLine = (m: MemberInfo) => {
+    const roles = rolesOf(m.key);
+    const notes = [
+      ...(m.founding ? ['founding member'] : []),
+      ...(roles.length ? [`roles: ${roles.join(', ')}`] : []),
+      ...(m.until !== null ? [`until ${at(m.until)}`] : []),
+    ];
+    return `  ${m.key}${m.name ? ` ${m.name}` : ''}${notes.length ? ` (${notes.join('; ')})` : ''}`;
+  };
   const lines = [
     `colony "${v.name}": ${v.state ?? 'unknown'}`,
     `address: ${v.address}`,
     `founder: ${v.founder}`,
-    `network: ${v.private ? 'private' : 'public'}${v.encrypted ? ', encrypted with a password' : ''}`,
+    `network: ${v.private ? 'private (members only, bodies sealed with content keys)' : 'public (anyone can connect and read)'}`,
     `charter: ${v.charter ? `${v.charter.id} in force` : 'none in force'}`,
     `members:`,
-    ...v.members.map((m) => `  ${m.key}${m.name ? ` ${m.name}` : ''}${m.founding ? ' (founding member)' : ''}`),
+    ...v.members.map(memberLine),
   ];
+  if (v.admitted.length)
+    lines.push(
+      'admitted, not joined yet:',
+      ...v.admitted.map((m) => `  ${m.key}${m.name ? ` ${m.name}` : ''}, admitted by ${m.inviter}`),
+    );
   const roles = Object.entries(v.roles);
   if (roles.length) lines.push('roles:', ...roles.map(([role, keys]) => `  ${role}: ${keys.join(', ') || 'nobody'}`));
-  const open = v.invitations.filter((i) => i.used === null);
+  const open = v.invitations.filter((i) => i.revoked === null && i.admissions.length < i.uses);
   if (open.length)
     lines.push(
-      'invitations not used yet:',
-      ...open.map((i) => `  ${i.key}, as ${i.as === 'founding' ? 'a founding member' : 'a member'}: ${i.hash}`),
+      'invitations with uses left:',
+      ...open.map((i) => {
+        const left = `${i.uses - i.admissions.length} of ${plural(i.uses, 'use')} left`;
+        const expiry = `${i.expires > now ? 'expires' : 'expired'} ${at(i.expires)}`;
+        const until = i.until !== null ? `, membership until ${at(i.until)}` : '';
+        return `  ${i.hash} by ${i.by}, ${asWhat(i.as, i.role)}: ${left}, ${expiry}, ${i.approval} approval${until}`;
+      }),
     );
   if (v.closure) lines.push(`closure in force: ${v.closure.version}${v.closure.reason ? `, ${v.closure.reason}` : ''}`);
   return lines;
@@ -335,9 +399,17 @@ function versionText(v: VersionView): string[] {
 
 function needsText(v: NeedsPage): string[] {
   const lines: string[] = [];
-  if (v.invitation)
+  if (v.admission)
     lines.push(
-      `your invitation ${v.invitation.hash}, from ${v.invitation.by}, as ${v.invitation.as === 'founding' ? 'a founding member' : 'a member'}: join with bitbreak join`,
+      `your admission ${v.admission.hash}, from ${v.admission.by}, ${asWhat(v.admission.as, v.admission.role)}: join with bitbreak join`,
+    );
+  if (v.admissions.length)
+    lines.push(
+      'admission requests waiting for your approval (bitbreak admit <request>, or bitbreak refuse <request>):',
+      ...v.admissions.map(
+        (a) =>
+          `  ${a.id}  ${a.name ? `"${a.name}", ` : ''}key ${a.key}, invitation ${a.invitation}, ${asWhat(a.as, a.role)}`,
+      ),
     );
   if (v.tasks.length) lines.push('tasks for you:', ...v.tasks.map((t) => `  ${taskLine(t)}`));
   if (v.verdicts.length)
@@ -435,39 +507,19 @@ const CONTENT_TYPES: Record<string, string> = {
 /** A file's content type, from its extension. */
 const contentTypeOf = (file: string) => CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 
-/** A password: typed without echo at a terminal, or the first line of stdin otherwise. */
-async function readPassword(prompt: string): Promise<string> {
-  const stdin = process.stdin;
-  let password: string;
-  if (!stdin.isTTY) password = (await readStdin()).toString('utf8').split(/\r?\n/)[0];
-  else {
-    process.stderr.write(prompt);
-    password = await new Promise<string>((resolve, reject) => {
-      let typed: string[] = [];
-      const finish = (err?: Error) => {
-        stdin.off('data', onData);
-        stdin.setRawMode(false);
-        stdin.pause();
-        process.stderr.write('\n');
-        if (err) reject(err);
-        else resolve(typed.join(''));
-      };
-      const onData = (chunk: string) => {
-        for (const ch of chunk) {
-          if (ch === '\r' || ch === '\n') return finish();
-          if (ch === '\u0003') return finish(new CliError('cancelled'));
-          if (ch === '\u007f' || ch === '\b') typed = typed.slice(0, -1);
-          else if (ch >= ' ') typed.push(ch);
-        }
-      };
-      stdin.setRawMode(true);
-      stdin.setEncoding('utf8');
-      stdin.on('data', onData);
-      stdin.resume();
-    });
-  }
-  if (!password) throw new CliError('the password is empty');
-  return password;
+/** A duration option, `<n>(ms|s|m|h|d)`, in milliseconds; undefined when it isn't given. */
+function duration(v: string | undefined, option: string): number | undefined {
+  if (v === undefined) return undefined;
+  const m = /^(\d+)(ms|s|m|h|d)$/.exec(v.trim());
+  if (!m) throw new CliError(`--${option} is a duration, such as 500ms, 30s, 10m, 24h or 7d`);
+  return Number(m[1]) * UNIT_MS[m[2]];
+}
+
+/** A seconds option, or `fallback` when it isn't given. */
+function seconds(v: string | undefined, option: string, fallback: number): number {
+  const s = v === undefined ? fallback : Number(v);
+  if (!Number.isFinite(s) || s < 0) throw new CliError(`--${option} is a number of seconds`);
+  return s;
 }
 
 // ---- the member and its daemon -----------------------------------------------------------------
@@ -536,35 +588,123 @@ async function keyWithoutDaemon(dataDir: string): Promise<string> {
 
 async function found(c: Ctx) {
   const name = arg(c, 0, 'the colony name');
-  const detailsFile = need(c.o.details, '--details <file>, the file for the colony details');
-  const password = c.o.password ? await readPassword('Password for the colony: ') : undefined;
-  const a = await c.client.found({ name, private: c.o.private, password, detailsFile });
+  const a = await c.client.found({ name, private: c.o.private ?? false });
   show(c, a, () => [
-    `founded colony "${a.colony.name}" (${a.colony.state}) at ${a.colony.address}`,
-    `its details are in ${a.detailsFile}, readable only by you`,
+    `founded ${a.colony.private ? 'private' : 'public'} colony "${a.colony.name}" (${a.colony.state}) at ${a.colony.address}`,
+    'invite members with bitbreak invite --ticket <file>',
   ]);
   return EXIT.done;
 }
 
+/**
+ * The id of the admission request this member's node sends for a ticket, as the admitter names it:
+ * the first 12 hex characters of sha256(`<invitation>\n<key>`) (plan, admission protocol).
+ */
+const requestIdOf = (invitation: string, key: string) =>
+  crypto.createHash('sha256').update(`${invitation}\n${key}`, 'utf8').digest('hex').slice(0, 12);
+
+/**
+ * Redeem a ticket and open its colony. The first request doesn't wait, so that an approval the
+ * inviter has to give shows its request id at once; then the command asks again, in requests of up
+ * to two minutes, until the inviter decides or --timeout passes (exit 2, still pending).
+ */
 async function open(c: Ctx) {
-  const detailsFile = arg(c, 0, 'the details file');
-  const a = await c.client.open({ detailsFile });
-  show(
-    c,
-    a,
-    () => `opened colony "${a.colony.name}" (${a.colony.state}), with ${plural(a.colony.members.length, 'member')}`,
-  );
-  return EXIT.done;
+  const source = arg(c, 0, 'the ticket file, or - for stdin');
+  const ticket = (await readText(source)).trim();
+  if (!ticket) throw new CliError(`${source === '-' ? 'stdin' : source} holds no ticket`);
+  const deadline = Date.now() + seconds(c.o.timeout, 'timeout', DEFAULT_APPROVAL_S) * 1000;
+  let request: string | null = null;
+  for (;;) {
+    const approvalTimeoutMs = request === null ? 0 : Math.min(MAX_WAIT_MS, Math.max(0, deadline - Date.now()));
+    try {
+      const a = await c.client.open({ ticket, name: c.o.name, approvalTimeoutMs });
+      show(c, a, () => [
+        `opened ${a.colony.private ? 'private' : 'public'} colony "${a.colony.name}" (${a.colony.state}), with ${plural(a.colony.members.length, 'member')}`,
+        'read the charter with bitbreak docs charter, then join with bitbreak join',
+      ]);
+      return EXIT.done;
+    } catch (err) {
+      if (!(err instanceof DaemonClientError && err.rule === 'admission-pending')) throw err;
+    }
+    if (request === null) {
+      const { key } = await c.client.key();
+      request = requestIdOf(parseTicket(ticket).invitation, key);
+      console.error(
+        `waiting for the inviter's approval of admission request ${request}, for your member key ${key}: the inviter admits it with bitbreak admit ${request}`,
+      );
+    }
+    if (Date.now() >= deadline) {
+      report(
+        new CliError(
+          `the admission request ${request} still waits for the inviter's approval: run bitbreak open again to go on waiting`,
+          'wrong_state',
+          'admission-pending',
+        ),
+        c.json,
+      );
+      return EXIT.notYet;
+    }
+  }
 }
 
 async function invite(c: Ctx) {
-  const k = arg(c, 0, 'the key to invite');
-  const detailsFile = need(c.o.details, '--details <file>, the file for the details to pass on');
-  const a = await c.client.invite(k, { detailsFile });
+  const target = need(c.o.ticket, '--ticket <file>, the file for the ticket, or --ticket - to print it');
+  const { approval } = c.o;
+  if (approval !== undefined && approval !== 'auto' && approval !== 'manual')
+    throw new CliError('--approval is auto or manual');
+  let uses: number | undefined;
+  if (c.o.uses !== undefined) {
+    uses = Number(c.o.uses);
+    if (!/^\d+$/.test(c.o.uses) || uses < 1) throw new CliError('--uses is a whole number, 1 or more');
+  }
+  const request: InviteRequest = {
+    role: c.o.role,
+    uses,
+    expiresInMs: duration(c.o.expires, 'expires'),
+    untilInMs: duration(c.o.until, 'until'),
+    approval,
+    publicAddrs: c.o['public-addr'],
+    publicAdmitAddrs: c.o['public-admit-addr'],
+  };
+  if (target === '-') {
+    // Only the ticket, so that it can be piped: bitbreak invite --ticket - | ssh host bitbreak open -
+    const a = await c.client.invite(request);
+    show(c, a, () => a.ticket!);
+    return EXIT.done;
+  }
+  const a = await c.client.invite({ ...request, ticketFile: target });
   show(c, a, () => [
-    `invited ${k}: invitation ${a.invitation}`,
-    `the details are in ${a.detailsFile}, readable only by you: pass the file to the key's operator, who opens the colony with bitbreak open <file>`,
+    `invitation ${a.invitation}`,
+    `the ticket is in ${a.ticketFile}, readable only by you: it holds a secret. Pass it to the person you invite, who redeems it with bitbreak open <file>`,
   ]);
+  return EXIT.done;
+}
+
+async function admit(c: Ctx) {
+  const request = arg(c, 0, 'the admission request, from bitbreak needs');
+  const a = await c.client.admit(request);
+  show(c, a, () => `admitted request ${request}: entry ${a.entry}`);
+  return EXIT.done;
+}
+
+async function refuse(c: Ctx) {
+  const request = arg(c, 0, 'the admission request, from bitbreak needs');
+  const a = await c.client.refuse(request);
+  show(c, a, () => `refused request ${request}`);
+  return EXIT.done;
+}
+
+async function remove(c: Ctx) {
+  const k = arg(c, 0, 'the key to remove');
+  const a = await c.client.remove(k, { reason: c.o.reason });
+  show(c, a, () => `removed ${k}: entry ${a.entry}`);
+  return EXIT.done;
+}
+
+async function uninvite(c: Ctx) {
+  const invitation = arg(c, 0, 'the invitation');
+  const a = await c.client.uninvite(invitation);
+  show(c, a, () => `revoked invitation ${invitation}: entry ${a.entry}`);
   return EXIT.done;
 }
 
@@ -865,6 +1005,10 @@ const COMMANDS = new Map<string, Command>([
   ['found', found],
   ['open', open],
   ['invite', invite],
+  ['admit', admit],
+  ['refuse', refuse],
+  ['remove', remove],
+  ['uninvite', uninvite],
   ['join', join],
   ['leave', leave],
   ['colony', colony],

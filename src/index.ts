@@ -13,6 +13,7 @@ export type {
   FoundAnswer,
   FoundRequest,
   InviteAnswer,
+  InviteRequest,
   NeedsPage,
   OpenRequest,
   RawResult,

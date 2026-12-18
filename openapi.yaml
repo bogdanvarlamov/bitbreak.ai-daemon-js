@@ -69,9 +69,11 @@ paths:
     post:
       summary: Found a colony, with this member as the founder.
       description: >-
-        Returns the colony details to pass to the keys the founder invites, or, with `detailsFile`,
-        writes them to that file, readable only by the operator's account, and returns only its path.
-        A private colony's details hold its network key, and a colony with a password its password.
+        Writes the genesis, with this node's peer id and encryption key. A private colony's nodes
+        connect only to members, and seal the bodies of its entries and its blocks with content keys;
+        the founder's node writes the first content-key epoch before it answers. A public colony's
+        nodes anyone can connect to and read. Either way, members join only with a ticket from
+        POST /invitations.
       requestBody:
         required: true
         content:
@@ -84,42 +86,51 @@ paths:
                 private:
                   type: boolean
                   default: false
-                  description: Admit only nodes that hold the colony's network key, instead of the public network.
-                password: { type: string, description: Encrypt the colony's entries and blocks with this password. }
-                detailsFile: { $ref: '#/components/schemas/DetailsFile' }
+                  description: Members only may connect, and bodies and blocks are sealed with content keys.
       responses:
         '200':
-          description: The colony, and its details or the details file's path.
+          description: The colony.
           content:
             application/json:
               schema:
-                type: object
-                required: [colony]
-                properties:
-                  colony: { $ref: '#/components/schemas/Colony' }
-                  details: { $ref: '#/components/schemas/Details' }
-                  detailsFile: { type: string }
+                { type: object, required: [colony], properties: { colony: { $ref: '#/components/schemas/Colony' } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
   /v0.3/colony/open:
     post:
-      summary: Open a colony from its details, or from a details file.
+      summary: Redeem a ticket, or a ticket file, and open its colony.
       description: >-
-        Connects to the colony's nodes and syncs its log, and answers once the genesis has arrived.
-        Opening the colony the node already holds changes nothing. A data dir holds one colony.
+        Asks the inviter's node to admit this member's key, sending the request again every 2 s while
+        the inviter approves it, for up to `approvalTimeoutMs`. Still pending then: `wrong_state`
+        (`admission-pending`), and the message names the request id, which the inviter admits with
+        POST /admissions/{request}/admit; ask again to go on waiting. Once admitted, connects to the
+        colony's nodes, syncs its log, and answers once the genesis has arrived. Opening the colony
+        the node already holds changes nothing. A data dir holds one colony. Join with POST /join.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              description: Exactly one of `details` and `detailsFile`.
+              description: Exactly one of `ticket` and `ticketFile`.
               properties:
-                details: { $ref: '#/components/schemas/Details' }
-                detailsFile: { $ref: '#/components/schemas/DetailsFile' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+                ticketFile: { $ref: '#/components/schemas/TicketFile' }
+                name: { type: string, description: How this member shows to the inviter while it decides. }
+                approvalTimeoutMs:
+                  type: integer
+                  minimum: 0
+                  maximum: 120000
+                  default: 120000
+                  description: How long to wait for the inviter's approval; longer values count as 120000.
                 timeoutMs:
-                  { type: integer, minimum: 0, default: 30000, description: How long to wait for the colony's nodes. }
+                  {
+                    type: integer,
+                    minimum: 0,
+                    default: 30000,
+                    description: "How long to wait for the colony's nodes, once admitted.",
+                  }
       responses:
         '200':
           description: The colony.
@@ -144,23 +155,63 @@ paths:
 
   /v0.3/invitations:
     post:
-      summary: Invite a key, as a founding member while the colony is founding, and as a member once it is active.
+      summary: Invite with a new ticket, as a founding member while the colony is founding, and as a member once it is active.
       description: >-
-        Returns the invitation and the colony details to pass to the key's operator, or, with
-        `detailsFile`, writes the details to that file, readable only by the operator's account.
+        Writes an invitation with a new ticket key, and returns the invitation and the ticket to pass
+        to the person invited, or, with `ticketFile`, writes the ticket to that file, readable only by
+        the operator's account, and returns only its path. The ticket holds the ticket key's secret,
+        which the node doesn't keep: whoever holds the ticket can redeem it. Its admitters are this
+        node's admission endpoint, and its bootstrap addresses this node's listen addresses, each
+        with the `publicAdmitAddrs` and `publicAddrs` given, such as a tunnel's
+        (`/dns4/<host>/tcp/443/wss`); the node appends `/p2p/<peer id>` of the right host.
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               type: object
-              required: [key]
               properties:
-                key: { $ref: '#/components/schemas/Key' }
-                detailsFile: { $ref: '#/components/schemas/DetailsFile' }
+                role:
+                  {
+                    type: string,
+                    description: A role the charter defines,
+                    which the members admitted with the ticket hold.,
+                  }
+                uses:
+                  {
+                    type: integer,
+                    minimum: 1,
+                    maximum: 1000,
+                    default: 1,
+                    description: How many keys the ticket admits.,
+                  }
+                expiresInMs:
+                  type: integer
+                  minimum: 0
+                  default: 86400000
+                  description: "How long the ticket can be redeemed, by the inviter's clock."
+                untilInMs:
+                  {
+                    type: integer,
+                    minimum: 0,
+                    description: "How long the membership lasts; the inviter's node removes the member after it. Defaults to no end.",
+                  }
+                approval:
+                  type: string
+                  enum: [auto, manual]
+                  default: manual
+                  description: '`auto` admits every valid request at once; `manual` waits for POST /admissions/{request}/admit.'
+                publicAddrs:
+                  { type: array, items: { type: string }, description: Multiaddrs where other nodes reach this node. }
+                publicAdmitAddrs:
+                  {
+                    type: array,
+                    items: { type: string },
+                    description: "Multiaddrs where ticket holders reach this node's admission endpoint.",
+                  }
+                ticketFile: { $ref: '#/components/schemas/TicketFile' }
       responses:
         '200':
-          description: The invitation, and the details or the details file's path.
+          description: The invitation, and the ticket or the ticket file's path.
           content:
             application/json:
               schema:
@@ -168,15 +219,88 @@ paths:
                 required: [invitation]
                 properties:
                   invitation: { $ref: '#/components/schemas/Hash' }
-                  details: { $ref: '#/components/schemas/Details' }
-                  detailsFile: { type: string }
+                  ticket: { $ref: '#/components/schemas/Ticket' }
+                  ticketFile: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
+  /v0.3/invitations/{invitation}/revoke:
+    post:
+      summary: Revoke one of this member's invitations, so its ticket admits nobody more.
+      parameters:
+        - { name: invitation, in: path, required: true, schema: { $ref: '#/components/schemas/Hash' } }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.3/admissions:
+    get:
+      summary: The admission requests waiting for this member's approval, at this node.
+      description: >-
+        Requests live in the daemon's memory: after a restart, the joiner's next request, sent every
+        2 s, makes them again.
+      responses:
+        '200':
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [admissions]
+                properties: { admissions: { type: array, items: { $ref: '#/components/schemas/AdmissionRequest' } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.3/admissions/{request}/admit:
+    post:
+      summary: Admit a waiting request, which writes its `member.admit`.
+      parameters:
+        - { $ref: '#/components/parameters/Request' }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.3/admissions/{request}/refuse:
+    post:
+      summary: Refuse a waiting request. The joiner's next request is refused with `admission-refused`.
+      parameters:
+        - { $ref: '#/components/parameters/Request' }
+      responses:
+        '200':
+          description: The request refused.
+          content:
+            application/json:
+              schema: { type: object, required: [request], properties: { request: { type: string } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Error' }
+  /v0.3/members/{key}/remove:
+    post:
+      summary: Remove a member, or a key admitted that hasn't joined.
+      description: >-
+        The charter's `remove` set may, founders by default, and the member's inviter may; a member
+        removes itself with POST /leave. The removed member's entries that this node hadn't seen stop
+        counting, and every member's node stops connecting to its node. In a private colony a
+        keyholder's node then writes a new content-key epoch without it.
+      parameters:
+        - { name: key, in: path, required: true, schema: { $ref: '#/components/schemas/Key' } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string } } }
+      responses:
+        '200': { $ref: '#/components/responses/Entry' }
+        '403': { $ref: '#/components/responses/NotAllowed' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Error' }
   /v0.3/join:
     post:
-      summary: Join with this key's invitation. Once the colony is active, joining accepts the charter in force.
+      summary: Join with this key's admission. Once the colony is active, joining accepts the charter in force.
       requestBody:
         content:
           application/json:
@@ -690,7 +814,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
   /v0.3/blocks:
     post:
-      summary: Store raw bytes as a block, encrypted when the colony has a password, and keep it.
+      summary: Store raw bytes as a block, sealed under the write epoch's content key in a private colony, and keep it.
       description: The body is the block, whatever its content type.
       requestBody:
         required: true
@@ -728,7 +852,8 @@ paths:
       summary: What needs a member, this node's by default.
       description: >-
         Tasks addressed to the member or its roles that it can claim, deliveries waiting for its
-        verdict, versions waiting for its signature, and its invitation. With `wait`, answers once
+        verdict, versions waiting for its signature, its admission while it hasn't joined, and, for this
+        node's member, the admission requests waiting for its approval. With `wait`, answers once
         something is in it that the `cursor` from an earlier answer doesn't hold, or, without a
         cursor, that wasn't in it when the request came; or when `wait` passes. A task that comes
         back after a failure, a release or a send-back counts as new.
@@ -830,6 +955,12 @@ components:
       required: true
       schema: { type: string }
       description: The name of one of this member's plans.
+    Request:
+      name: request
+      in: path
+      required: true
+      schema: { type: string }
+      description: An admission request's id, from GET /admissions or GET /needs.
     SessionId:
       name: id
       in: path
@@ -849,8 +980,8 @@ components:
     BadRequest:
       description: >-
         `bad_request`: a malformed request, or an entry that breaks its kind's schema. The rule names
-        what, such as `invalid-json`, `invalid-query`, `invalid-details`, `invalid-details-file`,
-        `details-required`, `invalid-cursor`, `invalid-filter`, `body-too-large` or `schema:<field>`.
+        what, such as `invalid-json`, `invalid-query`, `invalid-body`, `invalid-ticket`, `invalid-ticket-file`,
+        `ticket-required`, `invalid-cursor`, `invalid-filter`, `body-too-large` or `schema:<field>`.
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     NotAllowed:
       description: "`not_allowed`: the colony's rules don't let this member do it. The rule names which."
@@ -872,7 +1003,8 @@ components:
         `invalid_reference`: a write names an entry the colony doesn't have, or of the wrong kind.
         `checks_failed`: the delivery fails the task's checks. `invalid_rules`: the charter's rules
         don't parse. `unsupported_protocol`: the colony uses another protocol version.
-        `wrong_password`: the password doesn't fit the colony.
+        `no_content_key`: this node holds no content key to seal or open with (`no-content-key`),
+        for a while after a removal until a keyholder's node writes a new epoch.
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Error:
       description: >-
@@ -906,7 +1038,7 @@ components:
                 - checks_failed
                 - invalid_rules
                 - unsupported_protocol
-                - wrong_password
+                - no_content_key
                 - internal
             rule: { type: [string, 'null'] }
             message: { type: string }
@@ -926,14 +1058,15 @@ components:
     TaskRef:
       type: string
       description: A task's id, or `<poster key>/<label>`.
-    Details:
+    Ticket:
       type: string
       description: >-
-        Colony details: `bitbreak-colony:` and base64url JSON. A private colony's details hold its
-        network key, and a colony with a password its password: keep them secret.
-    DetailsFile:
+        An invitation ticket: `bitbreak-invite:` and base64url JSON naming the colony, the
+        invitation, the inviter's admission endpoints and nodes to dial. It holds the ticket key's
+        secret: whoever holds it can redeem it, so keep it as a password.
+    TicketFile:
       type: string
-      description: An absolute path. The daemon writes the details there, readable only by the operator's account, or reads them from there.
+      description: An absolute path. The daemon writes the ticket there, readable only by the operator's account, or reads it from there.
     NodeStatus:
       type: object
       properties:
@@ -947,11 +1080,16 @@ components:
             name: { type: string }
             state: { oneOf: [{ $ref: '#/components/schemas/ColonyState' }, { type: 'null' }] }
             private: { type: boolean }
-            encrypted: { type: boolean }
+        admission:
+          type: [object, 'null']
+          description: This node's admission endpoint, while it holds a colony.
+          properties: { peer: { type: string }, addresses: { type: array, items: { type: string } } }
         peers: { type: integer, description: "How many of the colony's nodes this node syncs the log with." }
         lastUpdate: { type: [integer, 'null'], description: 'When this node last received entries, by its clock.' }
         entries: { type: integer, description: 'The entries the log holds, valid or not.' }
         invalid: { type: integer }
+        sealed:
+          { type: integer, description: 'Entries sealed under a content key this node lacks, or naming such an entry.' }
         addresses: { type: array, items: { type: string } }
     Ontology:
       type: object
@@ -1026,19 +1164,59 @@ components:
         key: { $ref: '#/components/schemas/Key' }
         name: { type: [string, 'null'] }
         founding: { type: boolean }
-        joinedAt: { $ref: '#/components/schemas/Hash' }
+        state: { type: string, enum: [admitted, member, left, removed] }
+        admittedAt: { $ref: '#/components/schemas/Hash' }
+        joinedAt: { type: [string, 'null'] }
+        inviter: { type: [string, 'null'] }
         invitation: { type: [string, 'null'] }
+        role: { type: [string, 'null'], description: The role its invitation grants. }
+        until: { type: [integer, 'null'], description: When its membership ends, in milliseconds since the epoch. }
+        peer: { type: string, description: 'The libp2p peer id of its node.' }
+        enc: { type: string, description: Its X25519 public key, base64url. }
         leftAt: { type: [string, 'null'] }
+        removedAt: { type: [string, 'null'] }
+        removedBy: { type: [string, 'null'] }
         active: { type: boolean }
     Invitation:
       type: object
       properties:
         hash: { $ref: '#/components/schemas/Hash' }
         by: { $ref: '#/components/schemas/Key' }
-        key: { $ref: '#/components/schemas/Key' }
         as: { type: string, enum: [founding, member] }
-        used: { type: [string, 'null'] }
+        role: { type: [string, 'null'] }
+        ticket: { type: string, description: "The ticket's Ed25519 public key, base64url." }
+        uses: { type: integer }
+        expires: { type: integer, description: "Tickets are redeemed only before this time, by the inviter's clock." }
+        approval: { type: string, enum: [auto, manual] }
+        until: { type: [integer, 'null'] }
+        admissions: { type: array, items: { $ref: '#/components/schemas/Hash' } }
+        revoked: { type: [string, 'null'] }
         ts: { type: integer }
+    Admission:
+      type: object
+      description: An admission this member can join with.
+      properties:
+        hash: { $ref: '#/components/schemas/Hash' }
+        invitation: { $ref: '#/components/schemas/Hash' }
+        by: { $ref: '#/components/schemas/Key' }
+        as: { type: string, enum: [founding, member] }
+        role: { type: [string, 'null'] }
+    AdmissionRequest:
+      type: object
+      description: An admission request waiting for this member's approval.
+      properties:
+        id:
+          {
+            type: string,
+            description: 'The first 12 hex characters of sha256 of the invitation, a newline and the key.',
+          }
+        invitation: { $ref: '#/components/schemas/Hash' }
+        key: { $ref: '#/components/schemas/Key' }
+        peer: { type: string }
+        name: { type: [string, 'null'] }
+        as: { type: string, enum: [founding, member] }
+        role: { type: [string, 'null'] }
+        at: { type: integer, description: "When it arrived, by this node's clock." }
     Colony:
       type: object
       properties:
@@ -1049,12 +1227,17 @@ components:
         protocol: { type: [string, 'null'] }
         ontology: { type: [string, 'null'] }
         private: { type: boolean }
-        encrypted: { type: boolean }
         genesis: { type: [string, 'null'] }
         charter: { oneOf: [{ $ref: '#/components/schemas/Version' }, { type: 'null' }] }
         rules: { $ref: '#/components/schemas/Rules' }
         documents: { type: array, items: { $ref: '#/components/schemas/Document' } }
         members: { type: array, items: { $ref: '#/components/schemas/Member' } }
+        admitted:
+          {
+            type: array,
+            items: { $ref: '#/components/schemas/Member' },
+            description: Keys admitted that haven't joined.,
+          }
         foundingMembers: { type: array, items: { $ref: '#/components/schemas/Key' } }
         formerMembers: { type: array, items: { $ref: '#/components/schemas/Member' } }
         roles: { type: object, additionalProperties: { type: array, items: { $ref: '#/components/schemas/Key' } } }
@@ -1274,7 +1457,8 @@ components:
               task: { $ref: '#/components/schemas/Task' }
               delivery: { $ref: '#/components/schemas/DeliveryView' }
         signatures: { type: array, items: { $ref: '#/components/schemas/Version' } }
-        invitation: { oneOf: [{ $ref: '#/components/schemas/Invitation' }, { type: 'null' }] }
+        admission: { oneOf: [{ $ref: '#/components/schemas/Admission' }, { type: 'null' }] }
+        admissions: { type: array, items: { $ref: '#/components/schemas/AdmissionRequest' } }
         cursor: { type: string, description: 'Holds these items; pass it with `wait` to wait for something new.' }
     Entry:
       type: object

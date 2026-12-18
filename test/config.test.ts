@@ -15,6 +15,8 @@ describe('configuration', () => {
       BITBREAK_CONTROL_PORT: '5011',
       BITBREAK_TCP_PORT: '5001',
       BITBREAK_WS_PORT: '5002',
+      BITBREAK_ADMIT_TCP_PORT: '5004',
+      BITBREAK_ADMIT_WS_PORT: '5003',
       BITBREAK_MDNS: '0',
       BITBREAK_BOOTSTRAP: '/ip4/10.0.0.1/tcp/4001/p2p/a, /ip4/10.0.0.2/tcp/4001/p2p/b',
       BITBREAK_TRUST: `${KEY},${'b'.repeat(66)}`,
@@ -28,6 +30,8 @@ describe('configuration', () => {
         network: {
           tcpPort: 5001,
           wsPort: 5002,
+          admitTcpPort: 5004,
+          admitWsPort: 5003,
           mdns: false,
           bootstrap: ['/ip4/10.0.0.1/tcp/4001/p2p/a', '/ip4/10.0.0.2/tcp/4001/p2p/b'],
         },
@@ -41,7 +45,7 @@ describe('configuration', () => {
     assert.equal(configFromEnv({ BITBREAK_MDNS: 'true' }).node!.network!.mdns, true);
   });
 
-  test('variables that are unset, empty or from 0.1 set nothing', () => {
+  test('variables that are unset, empty or from earlier versions set nothing', () => {
     assert.deepEqual(configFromEnv({}), {});
     assert.deepEqual(
       configFromEnv({
@@ -53,6 +57,8 @@ describe('configuration', () => {
         BITBREAK_TRUST_REQUESTERS: 'any',
         BITBREAK_ENCRYPTION_PASSWORD: 'secret',
         BITBREAK_SWARM_KEY: 'f'.repeat(64),
+        BITBREAK_NETWORK_KEY: 'f'.repeat(64),
+        BITBREAK_PASSWORD: 'secret',
       }),
       {},
     );

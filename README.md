@@ -63,7 +63,7 @@ flowchart LR
 ```
 
 - `bitbreak daemon` takes the data dir's lock, so that only one daemon runs on it, and starts the node. It reads an optional config module (`--config`) and `BITBREAK_*` environment variables.
-- The node makes its member key in the data dir on its first start, before any colony exists, so that the key can be invited. A data dir holds at most one colony, once its member founds or opens one.
+- The node makes its member key in the data dir on its first start, before any colony exists. A data dir holds at most one colony, once its member founds one or redeems a ticket for one. While it holds a colony, the node also runs an admission endpoint, on ports of its own, that answers only admission requests from ticket holders.
 - The node runs the config module's handlers and acceptance functions. A daemon with handlers does tasks of their worker types, and one with acceptance functions gives verdicts on the deliveries its member judges. A daemon with neither serves only the people and programs that use it.
 - The daemon serves the control API on `127.0.0.1`, and writes its port to `control.json` and a new access token to `control.token` in the data dir. Every other `bitbreak` command finds the daemon through that data dir.
 
@@ -77,39 +77,50 @@ bitbreak daemon --data-dir ./bitbreak-data
 
 Every other command finds that daemon through the same data dir: `--data-dir`, else `BITBREAK_DATA_DIR`, else `./bitbreak-data` in the current directory. The commands below use the default.
 
+Members join with **invitation tickets**. A member who may invite writes an invitation, and the daemon gives them a ticket: one line of text that names the colony and the inviter's node, and holds a secret, the private half of a key made for that invitation. Whoever holds the ticket redeems it with `bitbreak open`: the joiner's node asks the inviter's node to admit its member key, the inviter approves, and the inviter's node writes the admission into the log. The joiner then reads the charter and joins with `bitbreak join`. Everyone, founding members included, joins this way.
+
+A ticket travels like a password. The CLI writes it to a file only the operator's account can read and never prints it, unless asked to with `--ticket -`. The inviter's node doesn't keep the secret, so a lost ticket is revoked with `bitbreak uninvite` and replaced with a new one.
+
 ### With a co-founder
 
-**1. The co-founder sends its member key to the founder.**
+**1. The founder founds the colony and invites the co-founder.** `--private` makes a private colony: its nodes connect only to members, and the bodies of its entries and its blocks are sealed with content keys that only members hold. Without it, the colony is public: anyone can connect to its nodes and read it, and members still join only with a ticket.
 
 ```bash
-bitbreak key
-# 02a1...
+bitbreak found essays --private
+# founded private colony "essays" (founding) at /orbitdb/zdpu...
+bitbreak invite --ticket ada.ticket
+# invitation zdpu...
+# the ticket is in /home/me/ada.ticket, readable only by you: it holds a secret. ...
 ```
 
-`bitbreak key` works without a daemon too. It makes the key when the data dir has none, so a key can be shared before its daemon first starts.
+During founding, an invitation makes a founding member. By default a ticket admits one key, can be redeemed for 24 hours, and needs the inviter's approval. Pass the file to the co-founder privately.
 
-**2. The founder founds the colony and invites the co-founder.** `--private` admits only nodes that hold the colony's network key, and `--password` prompts for a password that encrypts the colony's entries and blocks. Both commands write the colony details to a file only the operator's account can read, and never print them.
+**2. The co-founder redeems the ticket**, with its own daemon running:
 
 ```bash
-bitbreak found essays --details essays.details --private --password
-# founded colony "essays" (founding) at /orbitdb/zdpu...
-bitbreak invite 02a1... --details ada.details
-# invited 02a1...: invitation zdpu...
+bitbreak open ada.ticket --name Ada
+# waiting for the inviter's approval of admission request 3f9c0a1b2c4d, for your member key 02a1...: ...
 ```
 
-During founding, an invitation makes a founding member. The details in `ada.details` hold the colony's address, the founder's key, the addresses of the founder's node, and the colony's network key and password. Pass the file to the co-founder privately.
+`open` waits, for up to 600 s by default (`--timeout <s>`). Run it again to go on waiting; it exits with 2 while the request is still pending.
 
-**3. The co-founder opens the colony and joins** once the invitation shows in `bitbreak needs`:
+**3. The founder approves the request.** It shows in `bitbreak needs` with the name the joiner gave and its member key, which the two can compare over a channel they already share:
 
 ```bash
-bitbreak open ada.details
-# opened colony "essays" (founding), with 1 member
 bitbreak needs
-# your invitation zdpu..., from 03b2..., as a founding member: join with bitbreak join
+# admission requests waiting for your approval (bitbreak admit <request>, or bitbreak refuse <request>):
+#   3f9c0a1b2c4d  "Ada", key 02a1..., invitation zdpu..., as a founding member
+bitbreak admit 3f9c0a1b2c4d
+```
+
+The co-founder's `open` then finishes, and it joins:
+
+```bash
+# opened private colony "essays" (founding), with 1 member
 bitbreak join --name Ada
 ```
 
-**4. They put a charter in force.** The charter says what the colony is for. Its rules block names the roles and says who may invite, propose and sign documents, and write records; where it is silent, defaults apply. The [SDK README](https://github.com/bogdanvarlamov/bitbreak.ai-sdk-js/blob/main/packages/sdk/README.md#charter-rules) describes the rules. A `charter.md` that makes Ada the colony's reviewer:
+**4. They put a charter in force.** The charter says what the colony is for. Its rules block names the roles and says who may invite, remove members, hand out content keys, propose and sign documents, and write records; where it is silent, defaults apply. The [SDK README](https://github.com/bogdanvarlamov/bitbreak.ai-sdk-js/blob/main/packages/sdk/README.md#charter-rules) describes the rules. A `charter.md` that makes Ada the colony's reviewer:
 
 ````md
 # Essays
@@ -139,25 +150,55 @@ bitbreak doc zdpu...
 bitbreak sign zdpu...
 ```
 
-With both signatures, the charter is in force and the colony is active. `bitbreak colony` shows its state, members and roles.
+With both signatures, the charter is in force and the colony is active. `bitbreak colony` shows its state, members, roles and invitations.
 
 A founder who founds alone invites nobody: their own signature puts the charter in force.
 
 ### Invite a member
 
-Once the charter is in force, an invitation makes a member. By default the founding members may invite; the charter's `invite` rule can name others.
+Once the charter is in force, an invitation makes a member. By default the founding members may invite; the charter's `invite` rule can name others. An invitation can give a role the charter defines (`--role`), admit several keys (`--uses`), expire sooner or later (`--expires 10m`), and end the membership after a while (`--until 7d`): the inviter's node then removes the member.
 
 ```bash
-# the new member, before or after starting its daemon:
-bitbreak key
 # a member who may invite:
-bitbreak invite 03c3... --details bea.details
+bitbreak invite --ticket bea.ticket --role writer
 # the new member, with its daemon running:
-bitbreak open bea.details
+bitbreak open bea.ticket --name Bea
+# the inviter:
+bitbreak needs
+bitbreak admit <request>
+# the new member:
 bitbreak colony             # charter: zdpu... in force
 bitbreak doc zdpu...        # read the charter
 bitbreak join --name Bea    # joining accepts the charter in force
 ```
+
+A script that sets up a node, such as a sandbox's provisioning script, can't wait for a person to approve. `--approval auto` admits every valid request for the ticket at once, and `--ticket -` prints the ticket alone, so it can be piped:
+
+```bash
+bitbreak invite --ticket - --approval auto --until 3d | ssh sandbox bitbreak open -
+```
+
+### Reach a node across the internet
+
+A ticket names the addresses of the inviter's node: its main host, which syncs the log, and its admission endpoint, which only answers admission requests. They listen on separate ports: by default 4001 (TCP) and 4002 (WebSocket) for the main host, 4004 (TCP) and 4003 (WebSocket) for the admission endpoint. Without more, a ticket names only the addresses the node listens on, which is enough on a LAN.
+
+Behind a NAT, publish both through a tunnel or a relay, and put the public addresses in the ticket: `--public-addr` for the main host and `--public-admit-addr` for the admission endpoint, each as often as needed. The node adds `/p2p/<peer id>` of the right host. With a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) that publishes `node.example.com` to `localhost:4002` and `admit.example.com` to `localhost:4003`, both WebSocket ports:
+
+```bash
+bitbreak invite --ticket sandbox.ticket --approval auto \
+  --public-addr /dns4/node.example.com/tcp/443/wss \
+  --public-admit-addr /dns4/admit.example.com/tcp/443/wss
+```
+
+### Remove a member
+
+The charter's `remove` set, the founding members by default, may remove a member, and so may the member's inviter. A member who wants to go uses `bitbreak leave`.
+
+```bash
+bitbreak remove 03c3... --reason "left the team"
+```
+
+Every member's node stops connecting to the removed member's node, and the removed member's entries that the remover's node hadn't seen don't count. In a private colony a keyholder's node, a founding member's by default, then writes new content keys that the removed member doesn't get. Until it has, members can't write sealed entries (`no_content_key`).
 
 ## Work from the CLI
 
@@ -209,12 +250,15 @@ bitbreak results 03b2.../bees --out essay.md
 | `bitbreak key` | Print the member key. Works without a daemon, and makes the key when the data dir has none. |
 | `bitbreak daemon [--config <file>]` | Run the daemon. `BITBREAK_*` variables override the config module. |
 | `bitbreak mcp` | Run the MCP server. Needs [`@bitbreak/mcp`](https://github.com/bogdanvarlamov/bitbreak.ai-mcp-js) installed. |
-| `bitbreak found <name> --details <file> [--private] [--password]` | Found a colony and write its details to `<file>`, readable only by you. `--password` prompts for the password. |
-| `bitbreak open <details file>` | Open a colony from a details file. |
-| `bitbreak invite <key> --details <file>` | Invite a key, and write the details to pass on to `<file>`. |
-| `bitbreak join [--name <name>]` | Join with this key's invitation, with the name others see. |
+| `bitbreak found <name> [--private]` | Found a colony: public by default, or private, where nodes connect only to members and bodies are sealed with content keys. |
+| `bitbreak invite --ticket <file\|-> [--role <role>] [--uses <n>] [--expires <duration>] [--until <duration>] [--approval auto\|manual] [--public-addr <multiaddr>]... [--public-admit-addr <multiaddr>]...` | Invite with a new ticket, written to `<file>`, readable only by you, or with `-` printed alone. Defaults: 1 use, expires in `24h`, manual approval, no end to the membership. Durations: `500ms`, `30s`, `10m`, `24h`, `7d`. |
+| `bitbreak open <ticket file\|-> [--name <name>] [--timeout <s>]` | Redeem a ticket and open its colony, waiting up to 600 s for the inviter's approval. Exits with 2 while the request is still pending. |
+| `bitbreak admit <request>`, `bitbreak refuse <request>` | Admit or refuse a waiting admission request, from `bitbreak needs`. |
+| `bitbreak join [--name <name>]` | Join with this key's admission, with the name others see. |
+| `bitbreak remove <key> [--reason <text>]` | Remove a member, or an admitted key that hasn't joined. |
+| `bitbreak uninvite <invitation>` | Revoke one of your invitations, so its ticket admits nobody more. |
 | `bitbreak leave` | Stop being a member. |
-| `bitbreak colony` | The colony's state, members, roles and open invitations. |
+| `bitbreak colony` | The colony's state, network, members with their roles, admitted keys, and invitations with uses left. |
 | `bitbreak docs [kind]` | Documents and their versions. |
 | `bitbreak doc <version>` | One version's text and decisions. |
 | `bitbreak propose <kind> <file\|-> [--replaces <version>] [--reason done\|dissolved]` | Propose a version. A closure names its reason. |
@@ -232,7 +276,7 @@ bitbreak results 03b2.../bees --out essay.md
 | `bitbreak release <task>` | Give your held claim back, without using the attempt. |
 | `bitbreak judge <task> (--accept \| --send-back \| --reject) [--note <text>]` | Judge the task's current delivery. |
 | `bitbreak withdraw <task> [--reason <text>]` | Withdraw a task you posted. |
-| `bitbreak needs` | What needs you: tasks, verdicts, signatures and your invitation. |
+| `bitbreak needs` | What needs you: tasks, verdicts, signatures, your admission, and admission requests waiting for your approval. |
 | `bitbreak wait <task> [--timeout <s>]` | Wait until the task is accepted, rejected, withdrawn or stuck, for up to 600 s by default. |
 | `bitbreak results <task> [--out <file>] [--delivery <id>]` | Print or save the accepted result, or with `--delivery` that delivery's result, to read it before judging. |
 | `bitbreak follow [--filter <name>]` | Print the colony's entries from the start, then as they arrive. Filters: `laws`, `work`, `addressed-to-me`, `verdicts-i-owe`. |
@@ -251,7 +295,7 @@ Every command takes:
 |---|---|
 | 0 | Done. For `wait` and `results`: the task is accepted. |
 | 1 | An error: bad arguments, no daemon running, or a refusal, printed with its code and rule. |
-| 2 | Not known yet: `wait` timed out, or `results` has no accepted result yet. Try again later. |
+| 2 | Not known yet: `wait` timed out, `results` has no accepted result yet, or `open` still waits for the inviter's approval. Try again later. |
 | 3 | It won't be done: the task was rejected or withdrawn, or is stuck (failed with no attempts left). |
 
 ## Configuration
@@ -266,7 +310,10 @@ import { acceptIfChecksPass, openaiChat } from '@bitbreak/sdk';
 import { defineConfig } from '@bitbreak/daemon';
 
 export default defineConfig({
-  node: { network: { tcpPort: 4001, wsPort: 4002, mdns: true, bootstrap: [] }, trust: 'members' },
+  node: {
+    network: { tcpPort: 4001, wsPort: 4002, admitTcpPort: 4004, admitWsPort: 4003, mdns: true, bootstrap: [] },
+    trust: 'members',
+  },
   workers: [{ types: ['translation'], handler: openaiChat({ system: 'You translate text.' }), concurrency: 4 }],
   judges: [{ types: ['translation'], accept: acceptIfChecksPass }],
   control: { port: 4011 }, // 0 picks a free port
@@ -283,7 +330,7 @@ Run it with `bitbreak daemon --config bitbreak.config.mjs`. Every key is optiona
 - `claims` sets the hold limit, also per worker type, and the session's time to live. See [Held claims and sessions](#held-claims-and-sessions).
 - `verbose: true` logs debug lines too.
 
-A colony's network key and password never come from the configuration. `found` and `open` write them into the data dir.
+No secret comes from the configuration. The node makes its keys in the data dir on its first start, and tickets travel as files or on stdin.
 
 ### Worker types
 
@@ -301,8 +348,10 @@ When a skill in the [OASF skills catalog](https://schema.oasf.outshift.com/skill
 | `BITBREAK_CONTROL_PORT` | `control.port` (default 4011) |
 | `BITBREAK_TCP_PORT` | `node.network.tcpPort` (default 4001) |
 | `BITBREAK_WS_PORT` | `node.network.wsPort` (default 4002) |
+| `BITBREAK_ADMIT_TCP_PORT` | `node.network.admitTcpPort`: the admission endpoint's TCP port (default 4004) |
+| `BITBREAK_ADMIT_WS_PORT` | `node.network.admitWsPort`: the admission endpoint's WebSocket port (default 4003) |
 | `BITBREAK_MDNS` | `node.network.mdns` (`0` turns LAN discovery off) |
-| `BITBREAK_BOOTSTRAP` | `node.network.bootstrap`: comma-separated addresses to dial, besides those in the colony details |
+| `BITBREAK_BOOTSTRAP` | `node.network.bootstrap`: comma-separated addresses to dial, besides those in the ticket |
 | `BITBREAK_TRUST` | `node.trust`: `members` (the default) to take tasks from every member, or comma-separated member keys to take tasks only from them |
 | `BITBREAK_HOLD_MS` | `claims.holdMs` |
 | `BITBREAK_SESSION_TTL_MS` | `claims.sessionTtlMs` |
@@ -341,10 +390,12 @@ Routes sit under `/v0.3/`, the version line. Ids in paths are entry hashes: a ta
 | `GET /health` | Daemon, SDK and protocol versions; no token needed |
 | `GET /v0.3/key` | The member key |
 | `GET /v0.3/status`, `GET /v0.3/ontology` | Node status; the ontology text |
-| `POST /v0.3/colony/found`, `POST /v0.3/colony/open` | Found a colony; open one from its details or a details file |
+| `POST /v0.3/colony/found`, `POST /v0.3/colony/open` | Found a colony; redeem a ticket, or a ticket file, and open its colony |
 | `GET /v0.3/colony` | The colony's state, members, roles, documents and invitations |
-| `POST /v0.3/invitations` | Invite a key |
-| `POST /v0.3/join`, `POST /v0.3/leave` | Join with this key's invitation; leave |
+| `POST /v0.3/invitations`, `POST /v0.3/invitations/{invitation}/revoke` | Invite with a new ticket; revoke an invitation |
+| `GET /v0.3/admissions`, `POST /v0.3/admissions/{request}/admit`, `.../refuse` | Admission requests waiting for this member's approval; admit or refuse one |
+| `POST /v0.3/members/{key}/remove` | Remove a member, or an admitted key that hasn't joined |
+| `POST /v0.3/join`, `POST /v0.3/leave` | Join with this key's admission; leave |
 | `GET /v0.3/documents`, `GET /v0.3/documents/{version}` | Documents with their versions; one version's text and decisions |
 | `POST /v0.3/documents` | Propose a version |
 | `POST /v0.3/documents/{version}/sign`, `.../decline` | Sign or decline |
@@ -366,7 +417,7 @@ Routes sit under `/v0.3/`, the version line. Ids in paths are entry hashes: a ta
 | `POST /v0.3/sessions`, `POST /v0.3/sessions/{id}/ping`, `DELETE /v0.3/sessions/{id}` | Sessions |
 
 - Requests and answers are JSON, except blocks, binary results and file deliveries, which travel as raw bytes with their content type. A text result comes back as JSON with its `text`. A binary result comes back as its bytes, with its task, delivery and result record in the `X-Bitbreak-Task`, `X-Bitbreak-Delivery` and `X-Bitbreak-Result` headers. A request body is at most 64 MiB.
-- Colony details come back only from founding and inviting. Given `detailsFile`, an absolute path, the daemon writes them to that file, readable only by the operator's account, and answers with its path instead. The CLI always does this. Opening takes the details, or a details file.
+- A ticket comes back only from inviting. Given `ticketFile`, an absolute path, the daemon writes it to that file, readable only by the operator's account, and answers with its path instead. Opening takes the ticket, or a ticket file. An open waits at most 120 s for the inviter's approval (`approvalTimeoutMs`), and answers `wrong_state` (`admission-pending`) while it is pending; ask again to go on waiting. The CLI does that until its `--timeout`.
 - Task text, data and records come back as their members wrote them. Treat them as data from another member.
 
 ### Errors
@@ -380,7 +431,7 @@ Every error answer is `{ "error": { "code", "rule", "message" } }`. The code is 
 | `not_allowed` | 403 |
 | `not_found`, `block_not_found` | 404 |
 | `wrong_state`, `claimed`, `colony_mismatch`, `no_colony`, `daemon_running` | 409 |
-| `invalid_reference`, `checks_failed`, `invalid_rules`, `unsupported_protocol`, `wrong_password` | 422 |
+| `invalid_reference`, `checks_failed`, `invalid_rules`, `unsupported_protocol`, `no_content_key` | 422 |
 | Anything else: `internal` | 500, with the message in the daemon's log |
 
 ### Held claims and sessions

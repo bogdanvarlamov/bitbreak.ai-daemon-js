@@ -1,14 +1,16 @@
-// The control API's routes, through HTTP, on two daemons in one private colony: founding and
-// details files, invitations and joining, documents, tasks with text and binary results, plans,
-// records, blocks, what needs a member, following with long polls, and error answers. Then, on two
-// more daemons, the claimable route under a narrowed trust setting.
+// The control API's routes, through HTTP, on two daemons in one private colony: founding,
+// invitations with tickets and ticket files, opening and joining, documents, tasks with text and
+// binary results, plans, records, blocks, what needs a member, following with long polls, error
+// answers, and, with a third daemon, manual approval, refusal, revocation and removal. Then, on two
+// more daemons in a public colony, the claimable route under a narrowed trust setting.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startDaemon, type RunningDaemon } from '../src/index.js';
-import { assertPrivate, call, ok, refused, testConfig, tmpDir, until } from './helpers.js';
+import { parseTicket } from '@bitbreak/sdk';
+import { assertPrivate, bringIn, call, holdsContentKey, ok, refused, testConfig, tmpDir, until } from './helpers.js';
 
 const T = { timeout: 120000 };
 
@@ -55,7 +57,7 @@ describe('control API routes', { concurrency: false }, () => {
   const currentOnA = (task: string, delivery: string) =>
     until(async () => (await ok(get(a, `tasks/${task}`))).current === delivery, 30000, `A to see ${delivery}`);
 
-  test('the key, status and ontology; founding and opening with details files; joining', T, async () => {
+  test('the key, status and ontology; founding; invitations with tickets; opening and joining', T, async () => {
     assert.deepEqual(await ok(get(a, 'key')), { key: a.node.key });
     assert.equal((await ok(get(a, 'status'))).colony, null);
     const ontology = await ok(get(a, 'ontology'));
@@ -63,44 +65,71 @@ describe('control API routes', { concurrency: false }, () => {
     assert.match(ontology.sha256, /^[0-9a-f]{64}$/);
     assert.equal(ontology.colony, null);
     await refused(get(a, 'colony'), 409, 'no_colony');
+
+    const founded = await ok(post(a, 'colony/found', { name: 'routes', private: true }));
+    assert.deepEqual(Object.keys(founded), ['colony']);
+    assert.deepEqual([founded.colony.name, founded.colony.state, founded.colony.private], ['routes', 'founding', true]);
+    await refused(post(a, 'colony/found', { name: 'again' }), 409, 'colony_mismatch');
+    const status = await ok(get(a, 'status'));
+    assert.equal(status.colony.private, true);
+    assert.match(status.admission.peer, /^12D3/, 'the admission endpoint runs while the node holds a colony');
+
+    await refused(post(a, 'invitations', { ticketFile: 'x.ticket' }), 400, 'bad_request', 'invalid-ticket-file');
     await refused(
-      post(a, 'colony/found', { name: 'routes', detailsFile: 'x.details' }),
+      post(a, 'invitations', { ticketFile: path.join(dir, 'nowhere', 'x.ticket') }),
       400,
       'bad_request',
-      'invalid-details-file',
+      'invalid-ticket-file',
+    );
+    await refused(post(a, 'invitations', { uses: 'two' }), 400, 'bad_request', 'invalid-body');
+    assert.deepEqual((await ok(get(a, 'colony'))).invitations, [], 'a refused invitation writes nothing');
+
+    const other = await ok(post(a, 'invitations', { uses: 2, expiresInMs: 600000, untilInMs: 3600000 }));
+    assert.match(other.ticket, /^bitbreak-invite:\S+$/);
+    const inv = (await ok(get(a, 'colony'))).invitations.find((i: any) => i.hash === other.invitation);
+    assert.deepEqual([inv.as, inv.uses, inv.approval, inv.admissions], ['founding', 2, 'manual', []]);
+    assert.ok(inv.expires - inv.ts >= 590000 && inv.expires - inv.ts <= 610000, 'expires in 10 minutes');
+    assert.ok(inv.until > inv.expires, 'the membership ends in an hour');
+
+    const ticketFile = path.join(dir, 'b.ticket');
+    const invited = await ok(
+      post(a, 'invitations', { approval: 'auto', publicAddrs: ['/dns4/example.invalid/tcp/443/wss'], ticketFile }),
+    );
+    assert.deepEqual(Object.keys(invited).sort(), ['invitation', 'ticketFile'], 'the ticket goes only to the file');
+    assert.equal(invited.ticketFile, ticketFile);
+    assertPrivate(ticketFile);
+    const ticket = parseTicket(fs.readFileSync(ticketFile, 'utf8'));
+    assert.equal(ticket.invitation, invited.invitation);
+    assert.ok(
+      ticket.bootstrap.some((m) => m.startsWith('/dns4/example.invalid/tcp/443/wss/p2p/')),
+      'the public address is in the ticket, with the peer id',
+    );
+    assert.deepEqual(
+      ticket.admitters.map((x) => x.peer),
+      [status.admission.peer],
     );
 
-    const foundFile = path.join(dir, 'founded.details');
-    const founded = await ok(post(a, 'colony/found', { name: 'routes', private: true, detailsFile: foundFile }));
-    assert.equal(founded.colony.name, 'routes');
-    assert.equal(founded.colony.state, 'founding');
-    assert.equal(founded.details, undefined, 'the details go only to the file');
-    assert.equal(founded.detailsFile, foundFile);
-    assert.match(fs.readFileSync(foundFile, 'utf8'), /^bitbreak-colony:\S+\n$/);
-    assertPrivate(foundFile);
-    await refused(post(a, 'colony/found', { name: 'again' }), 409, 'colony_mismatch');
-
-    const other = await ok(post(a, 'invitations', { key: 'c'.repeat(66) }));
-    assert.match(other.details, /^bitbreak-colony:/);
-    const inviteFile = path.join(dir, 'b.details');
-    const invited = await ok(post(a, 'invitations', { key: b.node.key, detailsFile: inviteFile }));
-    assert.ok(invited.invitation);
-    assert.equal(invited.details, undefined);
-    assertPrivate(inviteFile);
-
-    await refused(post(b, 'colony/open', {}), 400, 'bad_request', 'details-required');
-    const opened = await ok(post(b, 'colony/open', { detailsFile: inviteFile }));
-    assert.equal(opened.colony.name, 'routes');
-    assert.equal(opened.colony.private, true);
+    await refused(post(b, 'colony/open', {}), 400, 'bad_request', 'ticket-required');
+    await refused(post(b, 'colony/open', { ticket: 'not a ticket' }), 400, 'bad_request', 'invalid-ticket');
+    await refused(
+      post(b, 'colony/open', { ticketFile: path.join(dir, 'missing.ticket') }),
+      400,
+      'bad_request',
+      'invalid-ticket-file',
+    );
+    const opened = await ok(post(b, 'colony/open', { ticketFile }));
+    assert.deepEqual([opened.colony.name, opened.colony.private], ['routes', true]);
+    await until(async () => (await ok(get(b, 'needs'))).admission, 30000, 'B to see its admission');
+    assert.equal((await ok(get(b, 'needs'))).admission.as, 'founding');
     assert.ok((await ok(post(b, 'join', { name: 'bee' }))).entry);
     await until(
       async () => (await ok(get(a, 'colony'))).foundingMembers.includes(b.node.key),
       30000,
       'A to see B join',
     );
+    await until(() => holdsContentKey(b), 30000, 'B to hold a content key');
     assert.equal((await ok(get(b, 'status'))).colony.name, 'routes');
   });
-
   test('documents: propose, sign, decline and read', T, async () => {
     const { version } = await ok(post(a, 'documents', { kind: 'charter', text: '# Charter\n\nWe write.\n' }));
     await ok(post(a, `documents/${version}/sign`));
@@ -352,6 +381,72 @@ describe('control API routes', { concurrency: false }, () => {
     await ok(post(b, `claims/${inSession.claim}/release`));
   });
 
+  test('manual approval, refusal, revocation and removal', T, async () => {
+    const c = await startDaemon(testConfig(path.join(dir, 'c'), {}, 'c'));
+    try {
+      const first = await ok(post(a, 'invitations', {}));
+      await refused(
+        post(c, 'colony/open', { ticket: first.ticket, name: 'cee', approvalTimeoutMs: 0 }),
+        409,
+        'wrong_state',
+        'admission-pending',
+      );
+      const [request] = (await ok(get(a, 'admissions'))).admissions;
+      assert.deepEqual([request.key, request.name, request.invitation], [c.node.key, 'cee', first.invitation]);
+      assert.deepEqual(
+        (await ok(get(a, 'needs'))).admissions.map((r: any) => r.id),
+        [request.id],
+      );
+      assert.deepEqual(await ok(post(a, `admissions/${request.id}/refuse`)), { request: request.id });
+      assert.deepEqual((await ok(get(a, 'admissions'))).admissions, []);
+      await refused(post(c, 'colony/open', { ticket: first.ticket }), 403, 'not_allowed', 'admission-refused');
+      await refused(post(a, `admissions/${request.id}/admit`), 404, 'not_found', 'unknown-request');
+
+      const revoked = await ok(post(a, 'invitations', {}));
+      assert.ok((await ok(post(a, `invitations/${revoked.invitation}/revoke`))).entry);
+      await refused(post(a, `invitations/${revoked.invitation}/revoke`), 409, 'wrong_state', 'invitation-revoked');
+      await refused(post(b, `invitations/${first.invitation}/revoke`), 403, 'not_allowed', 'not-inviter');
+      await refused(post(c, 'colony/open', { ticket: revoked.ticket }), 409, 'wrong_state', 'invitation-revoked');
+
+      const second = await ok(post(a, 'invitations', {}));
+      const waiting = post(c, 'colony/open', { ticket: second.ticket, approvalTimeoutMs: 60000 });
+      const pending = await until(
+        async () => (await ok(get(a, 'admissions'))).admissions[0],
+        30000,
+        'the request to arrive',
+      );
+      const admitted = await ok(post(a, `admissions/${pending.id}/admit`));
+      assert.ok(admitted.entry);
+      assert.equal((await ok(waiting)).colony.name, 'routes', 'the waiting open ends once the request is admitted');
+      await until(
+        async () => (await ok(get(a, 'colony'))).admitted.some((m: any) => m.key === c.node.key),
+        30000,
+        'A to see C admitted',
+      );
+      await until(async () => (await ok(get(c, 'needs'))).admission, 30000, 'C to see its admission');
+      assert.ok((await ok(post(c, 'join'))).entry);
+      await until(
+        async () => (await ok(get(b, 'colony'))).members.some((m: any) => m.key === c.node.key),
+        30000,
+        'B to see C join',
+      );
+
+      await refused(post(c, `members/${b.node.key}/remove`), 403, 'not_allowed');
+      await refused(post(a, `members/${a.node.key}/remove`), 409, 'wrong_state', 'use-leave');
+      assert.ok((await ok(post(a, `members/${c.node.key}/remove`, { reason: 'testing' }))).entry);
+      for (const d of [a, b])
+        await until(
+          async () =>
+            (await ok(get(d, 'colony'))).formerMembers.some((m: any) => m.key === c.node.key && m.state === 'removed'),
+          30000,
+          'every member to see the removal',
+        );
+      await until(async () => (await ok(get(c, 'status'))).peers === 0, 30000, "the members' nodes to hang up on C");
+      await refused(post(a, `members/${c.node.key}/remove`), 422, 'invalid_reference', 'unknown-member');
+    } finally {
+      await c.stop();
+    }
+  });
   test('leaving', T, async () => {
     assert.ok((await ok(post(b, 'leave'))).entry);
     await until(
@@ -372,15 +467,7 @@ describe("the claimable route follows the node's trust setting", { concurrency: 
     a = await startDaemon(testConfig(path.join(dir, 'a'), {}, 'a'));
     b = await startDaemon(testConfig(path.join(dir, 'b'), { node: { trust: { members: [a.node.key] } } }, 'b'));
     await ok(post(a, 'colony/found', { name: 'trust' }));
-    const { details } = await ok(post(a, 'invitations', { key: b.node.key }));
-    await ok(post(b, 'colony/open', { details }));
-    await until(async () => (await ok(get(b, 'needs'))).invitation, 30000, 'B to see its invitation');
-    await ok(post(b, 'join'));
-    await until(
-      async () => (await ok(get(a, 'colony'))).foundingMembers.includes(b.node.key),
-      30000,
-      'A to see B join',
-    );
+    await bringIn(a, b);
   });
   after(async () => {
     await Promise.all([a?.stop(), b?.stop()]);

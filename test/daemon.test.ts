@@ -9,6 +9,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { PROTOCOL, SDK_VERSION, versionLine } from '@bitbreak/sdk';
 import {
+  API_PREFIX,
   CONTROL_FILE,
   DAEMON_VERSION,
   LOCK_FILE,
@@ -135,29 +136,29 @@ describe('access to the control API', () => {
     const r = await get('/health');
     assert.equal(r.status, 200);
     assert.deepEqual(r.body, { daemon: DAEMON_VERSION, sdk: SDK_VERSION, protocol: PROTOCOL });
-    assert.equal(versionLine(DAEMON_VERSION), versionLine(PROTOCOL));
+    assert.equal(versionLine(DAEMON_VERSION), versionLine(SDK_VERSION));
   });
 
   test('every other request needs the access token', async () => {
-    const none = await get('/v0.3/key');
+    const none = await get(`/${API_PREFIX}/key`);
     assert.equal(none.status, 401);
     assert.deepEqual(none.body.error.code, 'unauthorized');
     assert.equal(none.body.error.rule, 'missing-token');
-    const wrong = await get('/v0.3/key', { authorization: 'Bearer nope' });
+    const wrong = await get(`/${API_PREFIX}/key`, { authorization: 'Bearer nope' });
     assert.equal(wrong.status, 401);
     assert.equal(wrong.body.error.rule, 'wrong-token');
-    const unknown = await get('/v0.3/nope', auth());
+    const unknown = await get(`/${API_PREFIX}/nope`, auth());
     assert.equal(unknown.status, 404);
     assert.equal(unknown.body.error.rule, 'unknown-route');
     const old = await get('/v1/health', auth());
     assert.equal(old.status, 404);
-    assert.match(old.body.error.message, /\/v0\.3\//);
+    assert.ok(old.body.error.message.includes(`/${API_PREFIX}/`), old.body.error.message);
   });
 
   test('a request for another host is refused, the health check too', async () => {
     for (const [route, headers] of [
       ['/health', { host: `evil.example:${d.port}` }],
-      ['/v0.3/key', { host: 'evil.example', ...auth() }],
+      [`/${API_PREFIX}/key`, { host: 'evil.example', ...auth() }],
       ['/health', { host: `127.0.0.1:${d.port + 1}` }],
     ] as const) {
       const r = await get(route, headers);
@@ -183,7 +184,7 @@ describe('access to the control API', () => {
       assert.deepEqual([wrong.status, wrong.body.error.rule], [401, 'wrong-token'], what);
     }
     assert.equal((await d.node.status()).colony, null, 'the refused requests founded and opened nothing');
-    assert.deepEqual((await get('/v0.3/claims', auth())).body, { claims: [] }, 'and claimed nothing');
+    assert.deepEqual((await get(`/${API_PREFIX}/claims`, auth())).body, { claims: [] }, 'and claimed nothing');
     // With the token, each documented route is one the daemon has: what refused the requests was the access check.
     for (const [method, route] of routes) {
       const r = await send(method, route, auth());

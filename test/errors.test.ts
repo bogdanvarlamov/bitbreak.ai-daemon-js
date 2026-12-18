@@ -12,7 +12,7 @@ describe('error answers', () => {
       403: ['not_allowed'],
       404: ['not_found', 'block_not_found'],
       409: ['wrong_state', 'claimed', 'colony_mismatch', 'no_colony', 'daemon_running'],
-      422: ['invalid_reference', 'checks_failed', 'invalid_rules', 'unsupported_protocol', 'wrong_password'],
+      422: ['invalid_reference', 'checks_failed', 'invalid_rules', 'unsupported_protocol', 'no_content_key'],
     };
     for (const [status, codes] of Object.entries(byStatus))
       for (const code of codes) assert.equal(errorStatus(code), Number(status), code);

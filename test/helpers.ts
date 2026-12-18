@@ -1,5 +1,5 @@
 // Test helpers: temporary directories, quiet loggers, fast loopback daemons, control API requests,
-// the built CLI in a process of its own, and waiting.
+// bringing a member in with a ticket, the built CLI in a process of its own, and waiting.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Logger } from '@bitbreak/sdk';
-import type { DaemonConfig } from '../src/index.js';
+import { API_PREFIX, type DaemonConfig } from '../src/index.js';
 
 const ROOT = path.join(os.tmpdir(), 'bitbreak-daemon-tests');
 
@@ -28,8 +28,15 @@ export function testLogger(label: string): Logger & { lines: string[] } {
   return { lines, debug: out('debug'), info: out('info'), warn: out('warn'), error: out('error') };
 }
 
-/** The network options of a node on loopback: free ports and no LAN discovery. */
-export const LOOPBACK = { mdns: false, tcpPort: 0, wsPort: 0, listenHost: '127.0.0.1' };
+/** The network options of a node on loopback: free ports, for the admission endpoint too, and no LAN discovery. */
+export const LOOPBACK = {
+  mdns: false,
+  tcpPort: 0,
+  wsPort: 0,
+  admitTcpPort: 0,
+  admitWsPort: 0,
+  listenHost: '127.0.0.1',
+};
 
 /** A daemon config for tests: loopback networking, a free control port and a quiet logger. */
 export function testConfig(dataDir: string, extra: DaemonConfig = {}, label = 'daemon'): DaemonConfig {
@@ -55,14 +62,14 @@ export interface CallOptions {
   query?: Record<string, string | number | boolean | undefined>;
 }
 
-/** One control API request to a daemon in this process, with its token. `route` follows /v0.3/. */
+/** One control API request to a daemon in this process, with its token. `route` follows /<API_PREFIX>/. */
 export async function call(
   d: { port: number; token: string },
   method: string,
   route: string,
   opts: CallOptions = {},
 ): Promise<Reply> {
-  const url = new URL(`http://127.0.0.1:${d.port}/v0.3/${route}`);
+  const url = new URL(`http://127.0.0.1:${d.port}/${API_PREFIX}/${route}`);
   for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
   const headers: Record<string, string> = { authorization: `Bearer ${d.token}` };
   let body: Uint8Array | string | undefined;
@@ -98,6 +105,39 @@ export async function refused(p: Promise<Reply>, status: number, code: string, r
   assert.equal(r.body.error.code, code, r.body.error.message);
   if (rule !== undefined) assert.equal(r.body.error.rule, rule, r.body.error.message);
   assert.equal(typeof r.body.error.message, 'string');
+}
+
+/** A daemon in this process: its control API and its member key. */
+export interface TestDaemon {
+  port: number;
+  token: string;
+  node: { key: string };
+}
+
+/** Whether a daemon's member holds a content key: a key.epoch or key.grant entry wraps one for it. */
+export async function holdsContentKey(d: TestDaemon): Promise<boolean> {
+  const page = await ok(call(d, 'GET', 'entries?kind=key.epoch&kind=key.grant&limit=1000'));
+  return page.entries.some((e: any) => Object.hasOwn(e.body.wraps ?? {}, d.node.key));
+}
+
+/**
+ * `inviter` invites with a ticket that it approves automatically, and `joiner` redeems it and
+ * joins, through the control API. Resolves once the inviter sees the join and, in a private colony,
+ * the joiner holds a content key to write under. Returns the invitation.
+ */
+export async function bringIn(inviter: TestDaemon, joiner: TestDaemon, invite: Record<string, unknown> = {}) {
+  const { invitation, ticket } = await ok(
+    call(inviter, 'POST', 'invitations', { json: { approval: 'auto', ...invite } }),
+  );
+  const { colony } = await ok(call(joiner, 'POST', 'colony/open', { json: { ticket } }));
+  await ok(call(joiner, 'POST', 'join', { json: {} }));
+  await until(
+    async () => (await ok(call(inviter, 'GET', 'colony'))).members.some((m: any) => m.key === joiner.node.key),
+    30000,
+    'the inviter to see the joiner join',
+  );
+  if (colony.private) await until(() => holdsContentKey(joiner), 30000, 'the joiner to hold a content key');
+  return invitation as string;
 }
 
 /** Assert that only this user can read a file: mode 600, or on Windows an ACL without inherited entries or other users. */

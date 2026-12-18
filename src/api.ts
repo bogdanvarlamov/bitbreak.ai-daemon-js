@@ -1,6 +1,8 @@
 // The control API: checks the Host header and the access token, calls the node, and answers with
 // JSON, or with raw bytes for blocks and binary results. Every Node API operation has a route under
-// /v0.3/, and every failure becomes an error answer with the SDK's code and rule (errors.ts).
+// /<API_PREFIX>/ (version.ts), and every failure becomes an error answer with the SDK's code and rule
+// (errors.ts). Tickets hold a secret: the API reads them from the request or a file, and writes them
+// only to the caller or to a file readable by the operator's account, never to a log.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
@@ -156,27 +158,36 @@ function optionalString(body: Record<string, any>, name: string): string | undef
   return v;
 }
 
-/** A details file's path: absolute, so it doesn't depend on the daemon's working directory. */
-function detailsPath(v: unknown): string {
-  if (typeof v !== 'string' || !path.isAbsolute(v))
-    throw bad('detailsFile is an absolute path', 'invalid-details-file');
+function optionalInt(body: Record<string, any>, name: string): number | undefined {
+  const v = body[name];
+  if (v === undefined || v === null) return undefined;
+  if (!Number.isSafeInteger(v)) throw bad(`${name} is a whole number`, 'invalid-body');
   return v;
 }
 
-/** Write colony details to a file readable only by the operator's account. */
-function writeDetailsFile(file: string, details: string) {
-  writePrivateFile(file, `${details}\n`);
+function optionalStrings(body: Record<string, any>, name: string): string[] | undefined {
+  const v = body[name];
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || !v.every((s) => typeof s === 'string'))
+    throw bad(`${name} is a list of text`, 'invalid-body');
+  return v;
 }
 
-/** Refuse a details file the daemon can't write, before anything else happens. */
-function checkDetailsDir(file: string) {
+/** A ticket file's path: absolute, so it doesn't depend on the daemon's working directory. */
+function ticketPath(v: unknown): string {
+  if (typeof v !== 'string' || !path.isAbsolute(v)) throw bad('ticketFile is an absolute path', 'invalid-ticket-file');
+  return v;
+}
+
+/** Refuse a ticket file the daemon can't write, before the invitation is written. */
+function checkTicketDir(file: string) {
   let dir: fs.Stats;
   try {
     dir = fs.statSync(path.dirname(file));
   } catch {
-    throw bad(`the directory of ${file} doesn't exist`, 'invalid-details-file');
+    throw bad(`the directory of ${file} doesn't exist`, 'invalid-ticket-file');
   }
-  if (!dir.isDirectory()) throw bad(`${path.dirname(file)} isn't a directory`, 'invalid-details-file');
+  if (!dir.isDirectory()) throw bad(`${path.dirname(file)} isn't a directory`, 'invalid-ticket-file');
 }
 
 /** Whether a node with this trust setting takes the tasks `poster` posts, as the SDK's worker runtime decides. */
@@ -227,7 +238,8 @@ function needsKeys(v: NeedsView): string[] {
     ...v.tasks.map((t) => `${t.id}#${t.claims.filter((c) => c.ended !== null).length}`),
     ...v.verdicts.map((x) => x.delivery.id),
     ...v.signatures.map((s) => s.id),
-    ...(v.invitation ? [v.invitation.hash] : []),
+    ...(v.admission ? [v.admission.hash] : []),
+    ...v.admissions.map((a) => `request:${a.id}`),
   ].sort();
 }
 
@@ -333,13 +345,7 @@ function routes(ctx: ApiContext): Route[] {
       path: ['colony', 'found'],
       handle: async (c) => {
         const b = await c.json();
-        const file = b.detailsFile === undefined ? undefined : detailsPath(b.detailsFile);
-        if (file) checkDetailsDir(file);
-        const details = await node.found({ name: b.name, private: b.private, password: b.password });
-        const colony = await node.colony();
-        if (!file) return json({ colony, details });
-        writeDetailsFile(file, details);
-        return json({ colony, detailsFile: file });
+        return json({ colony: await node.found({ name: b.name, private: b.private }) });
       },
     },
     {
@@ -347,18 +353,26 @@ function routes(ctx: ApiContext): Route[] {
       path: ['colony', 'open'],
       handle: async (c) => {
         const b = await c.json();
-        if ((b.details === undefined) === (b.detailsFile === undefined))
-          throw bad('give the colony details, or the path of a details file', 'details-required');
-        let details = b.details;
-        if (b.detailsFile !== undefined) {
-          const file = detailsPath(b.detailsFile);
+        if ((b.ticket === undefined) === (b.ticketFile === undefined))
+          throw bad('give the ticket, or the path of a ticket file', 'ticket-required');
+        let ticket = optionalString(b, 'ticket');
+        if (b.ticketFile !== undefined) {
+          const file = ticketPath(b.ticketFile);
           try {
-            details = fs.readFileSync(file, 'utf8');
+            ticket = fs.readFileSync(file, 'utf8');
           } catch (err: any) {
-            throw bad(`can't read the details file ${file}: ${err.message}`, 'invalid-details-file');
+            throw bad(`can't read the ticket file ${file}: ${err.code ?? err.message}`, 'invalid-ticket-file');
           }
         }
-        return json({ colony: await node.open(details, { timeoutMs: msField(b, 'timeoutMs') }) });
+        // A request waits at most MAX_WAIT_MS for the approval, so that it ends before an HTTP
+        // client gives up on it; the caller asks again while the request is pending.
+        const approvalTimeoutMs = Math.min(msField(b, 'approvalTimeoutMs') ?? MAX_WAIT_MS, MAX_WAIT_MS);
+        const colony = await node.open(ticket!, {
+          name: optionalString(b, 'name'),
+          approvalTimeoutMs,
+          timeoutMs: msField(b, 'timeoutMs'),
+        });
+        return json({ colony });
       },
     },
     { method: 'GET', path: ['colony'], handle: async () => json(await node.colony()) },
@@ -369,13 +383,45 @@ function routes(ctx: ApiContext): Route[] {
       path: ['invitations'],
       handle: async (c) => {
         const b = await c.json();
-        const file = b.detailsFile === undefined ? undefined : detailsPath(b.detailsFile);
-        if (file) checkDetailsDir(file);
-        const { invitation, details } = await node.invite(b.key);
-        if (!file) return json({ invitation, details });
-        writeDetailsFile(file, details);
-        return json({ invitation, detailsFile: file });
+        const file = b.ticketFile === undefined ? undefined : ticketPath(b.ticketFile);
+        if (file) checkTicketDir(file);
+        const { invitation, ticket } = await node.invite({
+          role: optionalString(b, 'role'),
+          uses: optionalInt(b, 'uses'),
+          expiresInMs: msField(b, 'expiresInMs'),
+          untilInMs: msField(b, 'untilInMs'),
+          approval: optionalString(b, 'approval') as 'auto' | 'manual' | undefined,
+          publicAddrs: optionalStrings(b, 'publicAddrs'),
+          publicAdmitAddrs: optionalStrings(b, 'publicAdmitAddrs'),
+        });
+        if (!file) return json({ invitation, ticket });
+        writePrivateFile(file, `${ticket}\n`);
+        return json({ invitation, ticketFile: file });
       },
+    },
+    {
+      method: 'POST',
+      path: ['invitations', ':invitation', 'revoke'],
+      handle: async (c) => entry(node.uninvite(c.params.invitation)),
+    },
+    { method: 'GET', path: ['admissions'], handle: async () => json({ admissions: node.admissions() }) },
+    {
+      method: 'POST',
+      path: ['admissions', ':request', 'admit'],
+      handle: async (c) => entry(node.admit(c.params.request)),
+    },
+    {
+      method: 'POST',
+      path: ['admissions', ':request', 'refuse'],
+      handle: async (c) => {
+        node.refuse(c.params.request);
+        return json({ request: c.params.request });
+      },
+    },
+    {
+      method: 'POST',
+      path: ['members', ':key', 'remove'],
+      handle: async (c) => entry(node.remove(c.params.key, { reason: optionalString(await c.json(), 'reason') })),
     },
     {
       method: 'POST',
