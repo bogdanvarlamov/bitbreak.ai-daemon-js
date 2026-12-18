@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: BitBreak daemon control API
-  version: '0.2'
+  version: '0.3'
   description: |
     The local control API of a BitBreak daemon, which hosts one SDK node for one data dir and one
     colony. It offers every operation of the SDK's Node API. It listens on 127.0.0.1 only, writes its
@@ -9,9 +9,9 @@ info:
     readable only by the operator's account, every time it starts.
 
     Every request needs a Host header of `127.0.0.1:<port>` or `localhost:<port>`. Every request
-    but `GET /health` needs `Authorization: Bearer <token>`. Routes sit under `/v0.2/`, the version
-    line the daemon, the SDK and the MCP server share: every 0.2.x release of one works with every
-    0.2.x release of the others. Check `GET /health` before anything else.
+    but `GET /health` needs `Authorization: Bearer <token>`. Routes sit under `/v0.3/`, the version
+    line the daemon, the SDK and the MCP server share: every 0.3.x release of one works with every
+    0.3.x release of the others. Check `GET /health` before anything else.
 
     Requests and answers are JSON, except blocks, binary results and file deliveries, which travel
     as raw bytes with their content type. Ids in paths are entry hashes: a task is the hash of its
@@ -38,7 +38,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/key:
+  /v0.3/key:
     get:
       summary: The member key, which the node made on its first start.
       responses:
@@ -48,7 +48,7 @@ paths:
             application/json:
               schema: { type: object, required: [key], properties: { key: { $ref: '#/components/schemas/Key' } } }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/status:
+  /v0.3/status:
     get:
       summary: The node's versions, its colony, how many of the colony's nodes it syncs with, and when it last received entries.
       responses:
@@ -56,7 +56,7 @@ paths:
           description: The status.
           content: { application/json: { schema: { $ref: '#/components/schemas/NodeStatus' } } }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/ontology:
+  /v0.3/ontology:
     get:
       summary: The ontology text this SDK bundles, its SHA-256, and the SHA-256 the colony's genesis names.
       responses:
@@ -65,7 +65,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Ontology' } } }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/colony/found:
+  /v0.3/colony/found:
     post:
       summary: Found a colony, with this member as the founder.
       description: >-
@@ -102,7 +102,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/colony/open:
+  /v0.3/colony/open:
     post:
       summary: Open a colony from its details, or from a details file.
       description: >-
@@ -132,7 +132,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/colony:
+  /v0.3/colony:
     get:
       summary: The colony's state, its charter and other documents, its members and roles.
       responses:
@@ -142,7 +142,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/invitations:
+  /v0.3/invitations:
     post:
       summary: Invite a key, as a founding member while the colony is founding, and as a member once it is active.
       description: >-
@@ -174,7 +174,7 @@ paths:
         '403': { $ref: '#/components/responses/NotAllowed' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/join:
+  /v0.3/join:
     post:
       summary: Join with this key's invitation. Once the colony is active, joining accepts the charter in force.
       requestBody:
@@ -187,7 +187,7 @@ paths:
         '403': { $ref: '#/components/responses/NotAllowed' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/leave:
+  /v0.3/leave:
     post:
       summary: Stop being a member.
       responses:
@@ -196,7 +196,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/documents:
+  /v0.3/documents:
     get:
       summary: Every document kind with its versions, the charter's first.
       parameters:
@@ -246,7 +246,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/documents/{version}:
+  /v0.3/documents/{version}:
     get:
       summary: One version's text and decisions.
       parameters: [{ $ref: '#/components/parameters/Version' }]
@@ -257,7 +257,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/documents/{version}/sign:
+  /v0.3/documents/{version}/sign:
     post:
       summary: Sign a version, which also signs the SHA-256 of its text.
       parameters: [{ $ref: '#/components/parameters/Version' }]
@@ -267,7 +267,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/documents/{version}/decline:
+  /v0.3/documents/{version}/decline:
     post:
       summary: Decline a version, with a reason.
       parameters: [{ $ref: '#/components/parameters/Version' }]
@@ -284,7 +284,7 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/tasks:
+  /v0.3/tasks:
     get:
       summary: The tasks a query selects, in the order they were posted.
       parameters:
@@ -330,7 +330,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/tasks/{task}:
+  /v0.3/tasks/{task}:
     get:
       summary: A task with its contract, claims, deliveries and verdicts.
       parameters: [{ $ref: '#/components/parameters/Task' }]
@@ -341,7 +341,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/tasks/{task}/wait:
+  /v0.3/tasks/{task}/wait:
     get:
       summary: Wait for a task to change state or to settle.
       description: >-
@@ -365,7 +365,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/tasks/{task}/result:
+  /v0.3/tasks/{task}/result:
     get:
       summary: The task's accepted result, or with `delivery` that delivery's result, accepted or not.
       description: >-
@@ -390,7 +390,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/tasks/{task}/withdraw:
+  /v0.3/tasks/{task}/withdraw:
     post:
       summary: Take back a task this member posted, before it is settled.
       parameters: [{ $ref: '#/components/parameters/Task' }]
@@ -402,7 +402,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/claimable:
+  /v0.3/claimable:
     get:
       summary: The tasks this member can claim now, of the given worker types or of any type, from the members the node trusts.
       description: >-
@@ -428,7 +428,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/sessions:
+  /v0.3/sessions:
     post:
       summary: Open a session, which keeps the claims made in it renewed while it pings.
       description: >-
@@ -439,7 +439,7 @@ paths:
           description: The session.
           content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/sessions/{id}/ping:
+  /v0.3/sessions/{id}/ping:
     post:
       summary: Keep a session alive.
       parameters: [{ $ref: '#/components/parameters/SessionId' }]
@@ -449,7 +449,7 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/sessions/{id}:
+  /v0.3/sessions/{id}:
     delete:
       summary: End a session. The daemon stops renewing its claims at once.
       parameters: [{ $ref: '#/components/parameters/SessionId' }]
@@ -460,7 +460,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/claims:
+  /v0.3/claims:
     get:
       summary: The claims the daemon holds for callers, with their sessions and when their renewals stop.
       responses:
@@ -503,7 +503,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/claims/{claim}/renew:
+  /v0.3/claims/{claim}/renew:
     post:
       summary: Renew a claim's lease, by default for as long as it was last renewed.
       parameters: [{ $ref: '#/components/parameters/Claim' }]
@@ -517,7 +517,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/claims/{claim}/deliver:
+  /v0.3/claims/{claim}/deliver:
     post:
       summary: Deliver a result on a claim.
       description: >-
@@ -544,7 +544,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/claims/{claim}/fail:
+  /v0.3/claims/{claim}/fail:
     post:
       summary: Give up a claimed task with a reason, which uses the attempt. The daemon stops holding the claim.
       parameters: [{ $ref: '#/components/parameters/Claim' }]
@@ -559,7 +559,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/claims/{claim}/release:
+  /v0.3/claims/{claim}/release:
     post:
       summary: Give a claimed task back without using the attempt. The daemon stops holding the claim.
       parameters: [{ $ref: '#/components/parameters/Claim' }]
@@ -569,7 +569,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/deliveries/{delivery}/judge:
+  /v0.3/deliveries/{delivery}/judge:
     post:
       summary: Give the verdict on a delivery.
       description: >-
@@ -598,7 +598,7 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/plans:
+  /v0.3/plans:
     get:
       summary: Each plan with its progress, completion and stuck tasks.
       responses:
@@ -636,7 +636,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/plans/{name}/tasks:
+  /v0.3/plans/{name}/tasks:
     post:
       summary: Add a task to one of this member's open plans. Its inputs may name the plan's tasks by label.
       parameters: [{ $ref: '#/components/parameters/PlanName' }]
@@ -654,16 +654,16 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/plans/{name}/close:
+  /v0.3/plans/{name}/close:
     post:
-      summary: Close one of this member's plans with a plan-closed record that names its tasks.
+      summary: Close one of this member's plans with a plan-closed record that names only the plan. The plan keeps every task posted to it before the record, however many, and takes no more.
       parameters: [{ $ref: '#/components/parameters/PlanName' }]
       responses:
         '200': { $ref: '#/components/responses/Entry' }
         '403': { $ref: '#/components/responses/NotAllowed' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/records:
+  /v0.3/records:
     post:
       summary: Write a record of a colony kind, optionally addressed and naming earlier entries.
       requestBody:
@@ -688,7 +688,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/blocks:
+  /v0.3/blocks:
     post:
       summary: Store raw bytes as a block, encrypted when the colony has a password, and keep it.
       description: The body is the block, whatever its content type.
@@ -707,7 +707,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/blocks/{cid}:
+  /v0.3/blocks/{cid}:
     get:
       summary: Fetch a block, from this node or another, checked against its CID.
       parameters:
@@ -723,7 +723,7 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         default: { $ref: '#/components/responses/Error' }
 
-  /v0.2/needs:
+  /v0.3/needs:
     get:
       summary: What needs a member, this node's by default.
       description: >-
@@ -748,7 +748,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/entries:
+  /v0.3/entries:
     get:
       summary: Follow the colony's valid entries from a cursor, with a filter.
       description: >-
@@ -787,7 +787,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { $ref: '#/components/responses/Conflict' }
         default: { $ref: '#/components/responses/Error' }
-  /v0.2/invalid:
+  /v0.3/invalid:
     get:
       summary: The entries Replay found invalid, each with the rule it broke.
       responses:
@@ -914,9 +914,9 @@ components:
       type: object
       required: [daemon, sdk, protocol]
       properties:
-        daemon: { type: string, examples: ['0.2.0'] }
-        sdk: { type: string, examples: ['0.2.0'] }
-        protocol: { type: string, examples: [bitbreak/0.2] }
+        daemon: { type: string, examples: ['0.3.0'] }
+        sdk: { type: string, examples: ['0.3.0'] }
+        protocol: { type: string, examples: [bitbreak/0.3] }
     Key:
       type: string
       description: A member key, in hex.

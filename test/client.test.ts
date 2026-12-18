@@ -72,18 +72,18 @@ async function refusal(p: Promise<unknown>, code: string, rule?: string): Promis
 
 describe('the Daemon Client', () => {
   test('checks the version line against the health check once, before its first request', async () => {
-    const fake = await fakeDaemon(versions(SAME_LINE), { 'GET /v0.2/key': [200, { key: 'k' }] });
+    const fake = await fakeDaemon(versions(SAME_LINE), { 'GET /v0.3/key': [200, { key: 'k' }] });
     const client = new DaemonClient({ dataDir: fake.dataDir });
     assert.deepEqual(fake.seen, [], 'creating a client sends nothing');
     assert.deepEqual(await client.key(), { key: 'k' });
     assert.deepEqual(await client.key(), { key: 'k' });
-    assert.deepEqual(fake.seen, ['GET /health', 'GET /v0.2/key', 'GET /v0.2/key']);
+    assert.deepEqual(fake.seen, ['GET /health', 'GET /v0.3/key', 'GET /v0.3/key']);
     assert.deepEqual(fake.authorizations, [undefined, 'Bearer the-token', 'Bearer the-token']);
     assert.equal((await client.connect()).daemon, SAME_LINE);
   });
 
   test('refuses a daemon of another version line before it sends anything else', async () => {
-    const other = await fakeDaemon(versions(OTHER_LINE), { 'GET /v0.2/key': [200, { key: 'k' }] });
+    const other = await fakeDaemon(versions(OTHER_LINE), { 'GET /v0.3/key': [200, { key: 'k' }] });
     const err = await refusal(new DaemonClient({ dataDir: other.dataDir }).key(), 'version_mismatch', 'version-line');
     assert.ok(err.message.includes(OTHER_LINE) && err.message.includes(DAEMON_VERSION), err.message);
     assert.deepEqual(other.seen, ['GET /health']);
@@ -109,11 +109,11 @@ describe('the Daemon Client', () => {
 
   test("raises the control API's code, rule and status as a typed error", async () => {
     const fake = await fakeDaemon(versions(SAME_LINE), {
-      'GET /v0.2/tasks/poster%2Flabel': [
+      'GET /v0.3/tasks/poster%2Flabel': [
         409,
         { error: { code: 'wrong_state', rule: 'not-accepted', message: 'the task is not accepted' } },
       ],
-      'POST /v0.2/leave': [500, 'not an error answer'],
+      'POST /v0.3/leave': [500, 'not an error answer'],
     });
     const client = new DaemonClient({ dataDir: fake.dataDir });
     const err = await refusal(client.task('poster/label'), 'wrong_state', 'not-accepted');

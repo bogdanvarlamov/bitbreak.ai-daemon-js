@@ -1,6 +1,6 @@
 {
   "name": "@bitbreak/daemon",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "bitbreak.ai node daemon, local control API and the bitbreak CLI",
   "license": "MIT",
   "type": "module",
@@ -45,7 +45,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@bitbreak/sdk": "^0.2.0"
+    "@bitbreak/sdk": "^0.3.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

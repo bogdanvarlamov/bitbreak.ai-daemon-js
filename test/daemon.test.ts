@@ -139,25 +139,25 @@ describe('access to the control API', () => {
   });
 
   test('every other request needs the access token', async () => {
-    const none = await get('/v0.2/key');
+    const none = await get('/v0.3/key');
     assert.equal(none.status, 401);
     assert.deepEqual(none.body.error.code, 'unauthorized');
     assert.equal(none.body.error.rule, 'missing-token');
-    const wrong = await get('/v0.2/key', { authorization: 'Bearer nope' });
+    const wrong = await get('/v0.3/key', { authorization: 'Bearer nope' });
     assert.equal(wrong.status, 401);
     assert.equal(wrong.body.error.rule, 'wrong-token');
-    const unknown = await get('/v0.2/nope', auth());
+    const unknown = await get('/v0.3/nope', auth());
     assert.equal(unknown.status, 404);
     assert.equal(unknown.body.error.rule, 'unknown-route');
     const old = await get('/v1/health', auth());
     assert.equal(old.status, 404);
-    assert.match(old.body.error.message, /\/v0\.2\//);
+    assert.match(old.body.error.message, /\/v0\.3\//);
   });
 
   test('a request for another host is refused, the health check too', async () => {
     for (const [route, headers] of [
       ['/health', { host: `evil.example:${d.port}` }],
-      ['/v0.2/key', { host: 'evil.example', ...auth() }],
+      ['/v0.3/key', { host: 'evil.example', ...auth() }],
       ['/health', { host: `127.0.0.1:${d.port + 1}` }],
     ] as const) {
       const r = await get(route, headers);
@@ -183,7 +183,7 @@ describe('access to the control API', () => {
       assert.deepEqual([wrong.status, wrong.body.error.rule], [401, 'wrong-token'], what);
     }
     assert.equal((await d.node.status()).colony, null, 'the refused requests founded and opened nothing');
-    assert.deepEqual((await get('/v0.2/claims', auth())).body, { claims: [] }, 'and claimed nothing');
+    assert.deepEqual((await get('/v0.3/claims', auth())).body, { claims: [] }, 'and claimed nothing');
     // With the token, each documented route is one the daemon has: what refused the requests was the access check.
     for (const [method, route] of routes) {
       const r = await send(method, route, auth());

@@ -1,6 +1,6 @@
 // The control API: checks the Host header and the access token, calls the node, and answers with
 // JSON, or with raw bytes for blocks and binary results. Every Node API operation has a route under
-// /v0.2/, and every failure becomes an error answer with the SDK's code and rule (errors.ts).
+// /v0.3/, and every failure becomes an error answer with the SDK's code and rule (errors.ts).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
@@ -80,7 +80,7 @@ type Answer = { json: unknown } | { bytes: Uint8Array; contentType: string; head
 
 interface Route {
   method: string;
-  /** Path segments after /v0.2/; `:name` matches any one segment. */
+  /** Path segments after /v0.3/; `:name` matches any one segment. */
   path: string[];
   handle: (c: Call) => Promise<Answer>;
 }
