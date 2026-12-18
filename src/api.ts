@@ -82,7 +82,7 @@ type Answer = { json: unknown } | { bytes: Uint8Array; contentType: string; head
 
 interface Route {
   method: string;
-  /** Path segments after /v0.3/; `:name` matches any one segment. */
+  /** Path segments after /v0.4/; `:name` matches any one segment. */
   path: string[];
   handle: (c: Call) => Promise<Answer>;
 }

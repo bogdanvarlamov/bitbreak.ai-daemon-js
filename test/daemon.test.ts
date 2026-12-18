@@ -137,6 +137,7 @@ describe('access to the control API', () => {
     assert.equal(r.status, 200);
     assert.deepEqual(r.body, { daemon: DAEMON_VERSION, sdk: SDK_VERSION, protocol: PROTOCOL });
     assert.equal(versionLine(DAEMON_VERSION), versionLine(SDK_VERSION));
+    assert.equal(versionLine(DAEMON_VERSION), versionLine(PROTOCOL));
   });
 
   test('every other request needs the access token', async () => {

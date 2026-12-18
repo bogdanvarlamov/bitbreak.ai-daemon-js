@@ -1,5 +1,18 @@
 # @bitbreak/daemon
 
+## 0.4.0
+
+Built on `@bitbreak/sdk` 0.4, whose colonies use the protocol `bitbreak/0.4`: members join with invitation tickets, a private colony's nodes connect only to members and seal its content under content keys, and members can be removed. A 0.4 daemon doesn't open 0.3 colonies or details, and 0.3 clients don't talk to it.
+
+- **Founding.** `bitbreak found <name> [--private]` and `POST /v0.4/colony/found { name, private }`. A private colony is members-only and encrypted; a public one is open to read, as in 0.3. `--password` is gone.
+- **Inviting with tickets.** `bitbreak invite --ticket <file|-> [--role] [--uses] [--expires] [--until] [--approval auto|manual] [--public-addr]... [--public-admit-addr]...` and `POST /v0.4/invitations`. The ticket goes to a file only the operator's account can read, or with `-` alone to stdout. Durations are `500ms`, `30s`, `10m`, `24h` or `7d`. `--public-addr` and `--public-admit-addr` add the addresses where others reach the node and its admission endpoint, such as a tunnel's. `bitbreak uninvite <invitation>` and `POST /v0.4/invitations/{invitation}/revoke` revoke one.
+- **Redeeming.** `bitbreak open <ticket file|-> [--name] [--timeout <s>]` and `POST /v0.4/colony/open { ticket | ticketFile }`. While the inviter decides, the CLI shows the request id and the member key, asks again in requests of up to 120 s, and exits with 2 if the request still waits at the timeout (600 s by default). The API answers `409 wrong_state` `admission-pending` instead of holding the request.
+- **Approving and removing.** `bitbreak needs` lists the admission requests waiting for the member; `bitbreak admit <request>` and `bitbreak refuse <request>`, and `GET /v0.4/admissions`, `POST /v0.4/admissions/{request}/admit` and `.../refuse`, decide them. `bitbreak remove <key> [--reason]` and `POST /v0.4/members/{key}/remove` remove a member or an admitted key.
+- **The admission host.** The node's admission endpoint listens on TCP 4004 and WebSocket 4003 by default; `BITBREAK_ADMIT_TCP_PORT` and `BITBREAK_ADMIT_WS_PORT` set them.
+- **Errors.** `no_content_key` (422) replaces `wrong_password`: the node holds no content key it may write or read under yet.
+- **Routes move to `/v0.4/`.** `DaemonClient` gains `invite(request)`, `uninvite`, `admissions`, `admit`, `refuse` and `remove`, and `found` and `open` take the 0.4 requests.
+- Removed with 0.3: colony details and details files (`--details`, `detailsFile`), `--password`, and `invite <key>`.
+
 ## 0.3.0
 
 Built on `@bitbreak/sdk` 0.3, whose colonies use the protocol `bitbreak/0.3`. A 0.3 daemon doesn't open 0.2 colonies, and 0.2 clients don't talk to it.
